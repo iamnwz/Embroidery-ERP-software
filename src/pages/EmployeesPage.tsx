@@ -1,169 +1,214 @@
-import { useEffect, useState } from 'react';
-import { Plus, Download, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Badge, Chips, Field, FormButtons, Modal, NumInput, PageHeader, SearchBox, Select, Sheet, TextWithList, confirmAction, type Col } from '../components/ui';
-import { notify } from '../components/ui/toast';
+import { useMemo, useState } from 'react';
+import { CalendarPlus, ChevronLeft, ChevronRight, Download, Pencil, UserPlus } from 'lucide-react';
+import { Chips, Modal, PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
+import { DailyEntry, EmployeeForm, toThousands } from '../components/staffForms';
 import { useStore } from '../store/store';
-import { salaryNet } from '../store/selectors';
-import { DESIGNATIONS } from '../config';
-import { addMonths, currentMonth, fmtMonth, matches, money, num, uid } from '../lib/format';
+import { ATTENDANCE_LABEL, SHIFTS, SHIFT_LABEL, byId, employeeMonth } from '../store/selectors';
+import { addMonths, currentMonth, fmtMonth, fmtShort, matches, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
-import type { Employee, SalaryRecord } from '../types';
 import { useLinkParams } from '../lib/useParams';
+import type { AttendanceStatus, Employee } from '../types';
 
+type Tab = 'people' | 'production' | 'attendance';
+const MARK: Record<AttendanceStatus, string> = { PRESENT: 'P', LATE: 'L', LEAVE: 'Lv' };
+const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const dayName = (iso: string) => WEEKDAY[new Date(`${iso}T00:00:00`).getDay()];
+
+/** Days of the month up to today, newest first */
+function monthDays(month: string) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  const t = today();
+  return Array.from({ length: last }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
+    .filter((d) => d <= t)
+    .reverse();
+}
+
+/** Machine operators: monthly stitches, the daily production sheet (machine × shift) and attendance. */
 export default function EmployeesPage() {
-  const [tab, setTab] = useState<'employees' | 'salaries'>('employees');
-  const [openId, setOpenId] = useState<string | null>(null);
-  useLinkParams(['open'], (p) => {
-    setTab('employees');
-    setOpenId(p.get('open'));
-  });
-  return (
-    <>
-      <PageHeader title="Employees / Salaries" />
-      <div className="toolbar tabs-line">
-        <Chips options={[{ id: 'employees', label: 'Employees' }, { id: 'salaries', label: 'Salaries' }]} value={tab} onChange={setTab} />
-      </div>
-      {tab === 'employees' ? <EmployeesTab openId={openId} onOpened={() => setOpenId(null)} /> : <SalariesTab />}
-    </>
-  );
-}
-
-function EmployeesTab({ openId, onOpened }: { openId: string | null; onOpened: () => void }) {
   const db = useStore();
-  const [q, setQ] = useState('');
-  const [edit, setEdit] = useState<Employee | 'new' | null>(null);
-  useEffect(() => {
-    if (!openId) return;
-    const e = db.employees.find((x) => x.id === openId);
-    if (e) setEdit(e);
-    onOpened();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId]);
-  const rows = db.employees.filter((e) => matches(q, e.name, e.designation, e.phone)).sort((a, b) => Number(b.active) - Number(a.active));
-  const cols: Col<Employee>[] = [
-    { label: 'Name', cell: (e) => <span className="strong">{e.name}</span> },
-    { label: 'Designation', cell: (e) => e.designation },
-    { label: 'Phone', cell: (e) => e.phone },
-    { label: 'Monthly salary', num: true, cell: (e) => num(e.salary), total: (l) => num(l.filter((e) => e.active).reduce((s, e) => s + e.salary, 0)) },
-    { label: 'Status', cell: (e) => (e.active ? 'Working' : <span className="muted">Left</span>) },
-  ];
-  return (
-    <>
-      <div className="toolbar">
-        <SearchBox value={q} onChange={setQ} placeholder="Search name, designation…" />
-        <button className="btn btn-primary" onClick={() => setEdit('new')}><Plus size={16} /> Add employee</button>
-        <span className="summary">{db.employees.filter((e) => e.active).length} working</span>
-      </div>
-      <Sheet cols={cols} rows={rows} onRowClick={(e) => setEdit(e)} />
-      <p className="hint-line">Click a row to change details or salary.</p>
-      {edit && <EmployeeForm employee={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
-    </>
-  );
-}
-
-function SalariesTab() {
-  const db = useStore();
+  const [tab, setTab] = useState<Tab>('people');
   const [month, setMonth] = useState(currentMonth());
-  const emp = new Map(db.employees.map((e) => [e.id, e]));
-  const rows = db.salaries.filter((s) => s.month === month).sort((a, b) => (emp.get(a.employeeId)?.name ?? '').localeCompare(emp.get(b.employeeId)?.name ?? ''));
-  const missing = db.employees.filter((e) => e.active && !rows.some((s) => s.employeeId === e.id)).length;
-  const upd = (s: SalaryRecord, patch: Partial<SalaryRecord>) => db.save('salaries', { ...s, ...patch });
-  const sum = (f: (s: SalaryRecord) => number) => (l: SalaryRecord[]) => num(l.reduce((a, s) => a + f(s), 0));
+  const [q, setQ] = useState('');
+  const [day, setDay] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [form, setForm] = useState<Employee | 'new' | null>(null);
+  useLinkParams(['open'], (p) => setOpen(p.get('open')));
 
-  const create = () => {
-    const n = db.createSalarySheet(month);
-    notify(n ? `Salary sheet made for ${n} employees` : 'Everyone already has a row for this month');
-  };
-  const remove = async (s: SalaryRecord) => {
-    if (await confirmAction(`Remove ${emp.get(s.employeeId)?.name} from this month's sheet?`, 'Remove')) db.remove('salaries', s.id);
-  };
+  const machinesById = useMemo(() => byId(db.machines), [db.machines]);
+  const employeesById = useMemo(() => byId(db.employees), [db.employees]);
+  const totals = useMemo(() => employeeMonth(db, month), [db, month]);
+  const inMonth = db.stitches.filter((s) => s.date.slice(0, 7) === month);
+  const monthStitches = inMonth.reduce((s, x) => s + x.stitches, 0);
 
-  const cols: Col<SalaryRecord>[] = [
-    { label: 'Employee', cell: (s) => <span className="strong nowrap">{emp.get(s.employeeId)?.name}</span> },
-    { label: 'Designation', cell: (s) => <span className="muted nowrap">{emp.get(s.employeeId)?.designation}</span> },
-    { label: 'Monthly salary', num: true, cell: (s) => <NumInput value={s.salary} onChange={(v) => upd(s, { salary: Number(v) || 0 })} />, total: sum((s) => s.salary) },
-    { label: 'Bonus', num: true, cell: (s) => <NumInput value={s.bonus} onChange={(v) => upd(s, { bonus: Number(v) || 0 })} />, total: sum((s) => s.bonus) },
-    { label: 'Advance', num: true, cell: (s) => <NumInput value={s.advance} onChange={(v) => upd(s, { advance: Number(v) || 0 })} />, total: sum((s) => s.advance) },
-    { label: 'Deduction', num: true, cell: (s) => <NumInput value={s.deduction} onChange={(v) => upd(s, { deduction: Number(v) || 0 })} />, total: sum((s) => s.deduction) },
-    { label: 'Payable', num: true, cell: (s) => <span className="strong">{num(salaryNet(s))}</span>, total: sum(salaryNet) },
-    {
-      label: 'Paid',
-      cell: (s) => (
-        <button className="link-btn" onClick={() => upd(s, { paid: !s.paid })} title="Click to change">
-          <Badge>{s.paid ? 'Paid' : 'Unpaid'}</Badge>
-        </button>
-      ),
-    },
-    { label: 'Note', cell: (s) => <input className="input" value={s.note ?? ''} onChange={(e) => upd(s, { note: e.target.value || undefined })} /> },
-    { label: ' ', cell: (s) => <button className="icon-btn" onClick={() => remove(s)} aria-label="Remove row">×</button>, className: () => 'act' },
+  /* ---------- employees list ---------- */
+  const t = (e: Employee) => totals.get(e.id)!;
+  const people = db.employees
+    .filter((e) => (e.active || t(e).shifts > 0) && matches(q, e.name, e.role, e.phone, e.machineId ? machinesById.get(e.machineId)?.name : ''))
+    .sort((a, b) => t(b).stitches - t(a).stitches || a.name.localeCompare(b.name));
+  const peopleCols: Col<Employee>[] = [
+    { label: 'Name', cell: (e) => <span className="strong">{e.name}{e.active ? '' : <span className="muted"> (left)</span>}</span> },
+    { label: 'Work', cell: (e) => <span className="muted">{e.role}</span> },
+    { label: 'Usual machine', cell: (e) => (e.machineId ? `${machinesById.get(e.machineId)?.name}${e.shift ? ` · ${SHIFT_LABEL[e.shift]}` : ''}` : <span className="muted">—</span>) },
+    { label: 'Stitches this month', num: true, cell: (e) => <span className="strong">{num(t(e).stitches)}</span>, total: (l) => num(l.reduce((s, e) => s + t(e).stitches, 0)) },
+    { label: 'Shifts', num: true, cell: (e) => num(t(e).shifts) },
+    { label: 'Present', num: true, cell: (e) => num(t(e).present) },
+    { label: 'Late', num: true, cell: (e) => (t(e).late ? <span className="strong">{t(e).late}</span> : <span className="muted">—</span>) },
+    { label: 'Leave', num: true, cell: (e) => (t(e).leave ? <span className="text-danger strong">{t(e).leave}</span> : <span className="muted">—</span>) },
   ];
 
-  const exportCSV = () =>
-    downloadCSV(`salaries-${month}.csv`, ['Employee', 'Designation', 'Monthly salary', 'Bonus', 'Advance', 'Deduction', 'Payable', 'Paid', 'Note'], rows.map((s) => [emp.get(s.employeeId)?.name ?? '', emp.get(s.employeeId)?.designation ?? '', s.salary, s.bonus, s.advance, s.deduction, salaryNet(s), s.paid ? 'Paid' : 'Unpaid', s.note ?? '']));
+  /* ---------- daily production grid, like the PRODUCTION sheet ---------- */
+  const machines = db.machines.filter((m) => m.active || inMonth.some((s) => s.machineId === m.id));
+  const slots = machines.flatMap((m) => SHIFTS.map((shift) => ({ key: `${m.id}|${shift}`, machineId: m.id, shift, label: `${m.name} ${SHIFT_LABEL[shift]}` })));
+  const bySlot = new Map(inMonth.map((s) => [`${s.date}|${s.machineId}|${s.shift}`, s]));
+  const dayRows = monthDays(month).map((id) => ({ id }));
+  const dayTotal = (d: string) => inMonth.filter((s) => s.date === d).reduce((s, x) => s + x.stitches, 0);
+  const prodCols: Col<{ id: string }>[] = [
+    { label: 'Date', cell: (r) => <span className="nowrap strong">{fmtShort(r.id)} <span className="muted small">{dayName(r.id)}</span></span> },
+    ...slots.map((sl) => ({
+      label: sl.label,
+      num: true,
+      cell: (r: { id: string }) => {
+        const s = bySlot.get(`${r.id}|${sl.machineId}|${sl.shift}`);
+        if (!s) return <span className="muted">—</span>;
+        return (
+          <span className="slot-cell" title={`${num(s.stitches)} stitches${s.design ? ` · ${s.design}` : ''}`}>
+            <b>{num(toThousands(s.stitches), 1)}</b>
+            <span className="muted">{employeesById.get(s.employeeId)?.name}</span>
+          </span>
+        );
+      },
+      total: () => num(toThousands(inMonth.filter((s) => s.machineId === sl.machineId && s.shift === sl.shift).reduce((s, x) => s + x.stitches, 0)), 1),
+    })),
+    { label: 'Total', num: true, cell: (r) => <span className="strong">{dayTotal(r.id) ? num(toThousands(dayTotal(r.id)), 1) : '—'}</span>, total: () => num(toThousands(monthStitches), 1) },
+  ];
+
+  /* ---------- attendance grid ---------- */
+  const marks = new Map(db.attendance.filter((a) => a.date.slice(0, 7) === month).map((a) => [`${a.date}|${a.employeeId}`, a.status]));
+  const attStaff = people.filter((e) => e.active || t(e).present + t(e).late + t(e).leave > 0).sort((a, b) => a.name.localeCompare(b.name));
+  const attCols: Col<{ id: string }>[] = [
+    { label: 'Date', cell: (r) => <span className="nowrap strong">{fmtShort(r.id)} <span className="muted small">{dayName(r.id)}</span></span> },
+    ...attStaff.map((e) => ({
+      label: e.name,
+      cell: (r: { id: string }) => {
+        const st = marks.get(`${r.id}|${e.id}`);
+        return st ? <span className={`mark ${st.toLowerCase()}`} title={ATTENDANCE_LABEL[st]}>{MARK[st]}</span> : <span className="muted">—</span>;
+      },
+    })),
+  ];
+
+  const exportCSV = () => {
+    if (tab === 'people')
+      return downloadCSV(
+        `employees-${month}.csv`,
+        ['Name', 'Work', 'Stitches', 'Shifts', 'Day shifts', 'Night shifts', 'Present', 'Late', 'Leave'],
+        people.map((e) => [e.name, e.role ?? '', t(e).stitches, t(e).shifts, t(e).day, t(e).night, t(e).present, t(e).late, t(e).leave]),
+      );
+    if (tab === 'production')
+      return downloadCSV(
+        `stitch-production-${month}.csv`,
+        ['Date', 'Machine', 'Shift', 'Operator', 'Design / code', 'Stitches'],
+        [...inMonth]
+          .sort((a, b) => a.date.localeCompare(b.date) || (machinesById.get(a.machineId)?.name ?? '').localeCompare(machinesById.get(b.machineId)?.name ?? '') || a.shift.localeCompare(b.shift))
+          .map((s) => [s.date, machinesById.get(s.machineId)?.name ?? '', SHIFT_LABEL[s.shift], employeesById.get(s.employeeId)?.name ?? '', s.design ?? '', s.stitches]),
+      );
+    downloadCSV(
+      `attendance-${month}.csv`,
+      ['Date', ...attStaff.map((e) => e.name)],
+      [...dayRows].reverse().map((r) => [r.id, ...attStaff.map((e) => { const st = marks.get(`${r.id}|${e.id}`); return st ? ATTENDANCE_LABEL[st] : ''; })]),
+    );
+  };
 
   return (
     <>
+      <PageHeader
+        title="Employees"
+        actions={
+          <>
+            <button className="btn" onClick={exportCSV}><Download size={16} /> Excel</button>
+            <button className="btn" onClick={() => setForm('new')}><UserPlus size={16} /> Add employee</button>
+            <button className="btn btn-primary" onClick={() => setDay(today())}><CalendarPlus size={16} /> Daily entry</button>
+          </>
+        }
+      />
+      <p className="page-intro">Machine operators: stitches made per machine and shift, and attendance. Use “Daily entry” to fill one day; click any date to correct it.</p>
       <div className="toolbar">
-        <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <Chips options={[{ id: 'people' as Tab, label: 'Employees' }, { id: 'production' as Tab, label: 'Daily production' }, { id: 'attendance' as Tab, label: 'Attendance' }]} value={tab} onChange={setTab} />
+        <span className="spacer" />
+        <div className="month-pick">
           <button className="icon-btn" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month"><ChevronLeft size={18} /></button>
-          <strong style={{ minWidth: 130, textAlign: 'center' }}>{fmtMonth(month)}</strong>
+          <strong>{fmtMonth(month)}</strong>
           <button className="icon-btn" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month"><ChevronRight size={18} /></button>
         </div>
-        {rows.length > 0 && missing > 0 && <button className="btn" onClick={create}><Plus size={16} /> Add {missing} new employee{missing > 1 ? 's' : ''} to this sheet</button>}
-        {rows.length > 0 && <button className="btn" onClick={exportCSV}><Download size={16} /> Excel</button>}
-        {rows.length > 0 && (
-          <span className="summary">
-            Total payable: <b>{money(rows.reduce((a, s) => a + salaryNet(s), 0))}</b> · {rows.filter((s) => !s.paid).length} unpaid
-          </span>
-        )}
       </div>
-      {rows.length === 0 ? (
-        <div className="sheet-wrap" style={{ padding: 32, textAlign: 'center' }}>
-          <p className="muted">No salary sheet for {fmtMonth(month)} yet.</p>
-          <button className="btn btn-primary" onClick={create}>Make salary sheet for {fmtMonth(month)}</button>
-        </div>
-      ) : (
-        <Sheet cols={cols} rows={rows} />
-      )}
-      <p className="hint-line">Payable = Monthly salary + Bonus − Advance − Deduction. Type directly in the boxes — it saves by itself. Click Paid/Unpaid to change it.</p>
+      <div className="toolbar">
+        {tab !== 'production' && <SearchBox value={q} onChange={setQ} placeholder="Search employee…" />}
+        <span className="summary">
+          {fmtMonth(month)}: <b>{num(monthStitches)}</b> stitches
+          {tab === 'production' && <> · figures in thousands (445 = 445,000)</>}
+          {tab === 'attendance' && <> · P present · L late · Lv leave</>}
+        </span>
+      </div>
+      {tab === 'people' && <Sheet cols={peopleCols} rows={people} onRowClick={(e) => setOpen(e.id)} empty="No employees yet — click “Add employee”." />}
+      {tab === 'production' && <Sheet cols={prodCols} rows={dayRows} onRowClick={(r) => setDay(r.id)} numbered={false} empty="Nothing for this month." />}
+      {tab === 'attendance' && <Sheet cols={attCols} rows={dayRows} onRowClick={(r) => setDay(r.id)} numbered={false} empty="Nothing for this month." />}
+
+      {open && <EmployeeMonthView employeeId={open} month={month} onClose={() => setOpen(null)} onDay={setDay} onEdit={setForm} />}
+      {day && <DailyEntry date={day} onClose={() => setDay(null)} />}
+      {form && <EmployeeForm employee={form === 'new' ? undefined : form} onClose={() => setForm(null)} />}
     </>
   );
 }
 
-function EmployeeForm({ employee, onClose }: { employee?: Employee; onClose: () => void }) {
+/** One operator's month: every day worked, with attendance */
+function EmployeeMonthView({ employeeId, month, onClose, onDay, onEdit }: { employeeId: string; month: string; onClose: () => void; onDay: (d: string) => void; onEdit: (e: Employee) => void }) {
   const db = useStore();
-  const [f, setF] = useState({
-    name: employee?.name ?? '',
-    designation: employee?.designation ?? '',
-    phone: employee?.phone ?? '',
-    salary: (employee?.salary ?? '') as number | '',
-    active: employee?.active ?? true,
-    notes: employee?.notes ?? '',
-  });
-  const save = () => {
-    if (!f.name.trim()) return notify('Please enter the name', 'error');
-    db.save('employees', { id: employee?.id ?? uid(), name: f.name.trim(), designation: f.designation.trim(), phone: f.phone.trim() || undefined, salary: Number(f.salary) || 0, active: f.active, notes: f.notes.trim() || undefined });
-    notify('Employee saved');
-    onClose();
-  };
-  const del = async () => {
-    if (!employee) return;
-    if (db.salaries.some((s) => s.employeeId === employee.id) || db.production.some((p) => p.operatorId === employee.id)) return notify('This employee has salary or production records. Set the status to “Left” instead.', 'error');
-    if (await confirmAction(`Delete ${employee.name}?`)) {
-      db.remove('employees', employee.id);
-      onClose();
-    }
-  };
+  const emp = db.employees.find((e) => e.id === employeeId);
+  const machinesById = byId(db.machines);
+  if (!emp) return null;
+  const sum = employeeMonth(db, month).get(emp.id)!;
+
+  type Row = { id: string; date: string; machine: string; shift: string; design: string; stitches?: number; status?: AttendanceStatus };
+  const marks = new Map(db.attendance.filter((a) => a.employeeId === emp.id && a.date.slice(0, 7) === month).map((a) => [a.date, a.status]));
+  const work = db.stitches.filter((s) => s.employeeId === emp.id && s.date.slice(0, 7) === month);
+  const rows: Row[] = work.map((s) => ({ id: s.id, date: s.date, machine: machinesById.get(s.machineId)?.name ?? '?', shift: SHIFT_LABEL[s.shift], design: s.design ?? '', stitches: s.stitches, status: marks.get(s.date) }));
+  // days with only attendance (leave etc.)
+  for (const [date, status] of marks) if (!work.some((s) => s.date === date)) rows.push({ id: `m-${date}`, date, machine: '', shift: '', design: '', status });
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+
   return (
-    <Modal title={employee ? 'Edit employee' : 'Add employee'} onClose={onClose} width={480} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={employee ? del : undefined} />}>
-      <div className="form">
-        <Field label="Name" wide><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Designation"><TextWithList listId="designations" value={f.designation} onChange={(v) => setF({ ...f, designation: v })} options={DESIGNATIONS} placeholder="e.g. Operator" /></Field>
-        <Field label="Phone"><input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-        <Field label="Monthly salary (Rs)"><NumInput value={f.salary} onChange={(v) => setF({ ...f, salary: v })} /></Field>
-        <Field label="Status"><Select value={f.active ? 'Working' : 'Left'} onChange={(v) => setF({ ...f, active: v === 'Working' })} options={['Working', 'Left']} /></Field>
-        <Field label="Notes" wide><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+    <Modal
+      title={`${emp.name} — ${fmtMonth(month)}`}
+      onClose={onClose}
+      width={820}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={() => onEdit(emp)}><Pencil size={14} /> Edit employee</button>
+          <span className="spacer" />
+          <button className="btn btn-primary" onClick={onClose}>Close</button>
+        </>
+      }
+    >
+      <div className="calc" style={{ marginBottom: 12 }}>
+        <div><span>Total stitches</span><strong className="text-green">{num(sum.stitches)}</strong></div>
+        <div><span>Shifts (day / night)</span><strong>{sum.shifts} ({sum.day} / {sum.night})</strong></div>
+        <div><span>Present</span><strong>{sum.present}</strong></div>
+        <div><span>Late</span><strong>{sum.late}</strong></div>
+        <div><span>Leave</span><strong>{sum.leave}</strong></div>
       </div>
+      <Sheet
+        cols={[
+          { label: 'Date', cell: (r: Row) => <span className="nowrap">{fmtShort(r.date)} <span className="muted small">{dayName(r.date)}</span></span> },
+          { label: 'Machine', cell: (r: Row) => <span className="strong">{r.machine}</span> },
+          { label: 'Shift', cell: (r: Row) => r.shift },
+          { label: 'Design / code', cell: (r: Row) => r.design },
+          { label: 'Stitches', num: true, cell: (r: Row) => (r.stitches !== undefined ? num(r.stitches) : <span className="muted">—</span>), total: (l: Row[]) => num(l.reduce((s, r) => s + (r.stitches ?? 0), 0)) },
+          { label: 'Attendance', cell: (r: Row) => (r.status ? <span className={`mark ${r.status.toLowerCase()}`}>{ATTENDANCE_LABEL[r.status]}</span> : <span className="muted">—</span>) },
+        ]}
+        rows={rows}
+        onRowClick={(r) => onDay(r.date)}
+        empty="Nothing recorded this month."
+      />
     </Modal>
   );
 }

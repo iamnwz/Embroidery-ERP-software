@@ -37,11 +37,13 @@ async function fetchAll(table: string): Promise<Record<string, unknown>[]> {
 
 export async function loadAll(): Promise<DB> {
   const [settingsRes, ...rows] = await Promise.all([
-    sb().from('settings').select('factory_name').eq('id', 1).maybeSingle(),
+    sb().from('settings').select('factory_name, is_sample').eq('id', 1).maybeSingle(),
     ...TABLES.map((d) => fetchAll(d.table)),
   ]);
   if (settingsRes.error) throw settingsRes.error;
-  const db = { settings: { factoryName: (settingsRes.data?.factory_name as string) ?? 'My Embroidery Factory' } } as DB;
+  const db = {
+    settings: { factoryName: (settingsRes.data?.factory_name as string) ?? 'My Embroidery Factory', isSample: Boolean(settingsRes.data?.is_sample) },
+  } as DB;
   TABLES.forEach((def, i) => {
     (db as unknown as Record<string, unknown[]>)[def.key] = rows[i].map((r) => fromRow(def, r));
   });
@@ -51,7 +53,9 @@ export async function loadAll(): Promise<DB> {
 /* ---------- pending changes ---------- */
 const upserts = new Map<Collection, Map<string, Record<string, unknown>>>();
 const deletes = new Map<Collection, Set<string>>();
-let settingsPending: string | null = null;
+let settingsPending: DB['settings'] | null = null;
+/** ids that exist (or are being written) in the database — a record added and removed before saving is never sent */
+const known = new Map<Collection, Set<string>>();
 
 const bucket = <V>(m: Map<Collection, V>, k: Collection, make: () => V) => m.get(k) ?? (m.set(k, make()), m.get(k)!);
 const pendingCount = () =>
@@ -63,12 +67,12 @@ function queueUpsert(k: Collection, rec: Record<string, unknown>) {
 }
 function queueDelete(k: Collection, id: string) {
   upserts.get(k)?.delete(id);
-  bucket(deletes, k, () => new Set()).add(id);
+  if (known.get(k)?.has(id)) bucket(deletes, k, () => new Set()).add(id);
 }
 
 /** Compare two versions of the store and queue only what changed */
 function diff(next: DB, prev: DB) {
-  if (next.settings !== prev.settings && next.settings.factoryName !== prev.settings.factoryName) settingsPending = next.settings.factoryName;
+  if (next.settings !== prev.settings && (next.settings.factoryName !== prev.settings.factoryName || next.settings.isSample !== prev.settings.isSample)) settingsPending = next.settings;
   for (const def of TABLES) {
     const a = prev[def.key] as unknown as Record<string, unknown>[];
     const b = next[def.key] as unknown as Record<string, unknown>[];
@@ -129,10 +133,11 @@ export async function flush(): Promise<boolean> {
   upserts.clear();
   deletes.clear();
   settingsPending = null;
+  for (const [k, m] of up) for (const id of m.keys()) bucket(known, k, () => new Set()).add(id);
   useSaveStatus.setState({ state: 'saving', pending: pendingCount() + [...up.values(), ...del.values()].reduce((s, x) => s + x.size, 0) });
   try {
     if (st !== null) {
-      const { error } = await sb().from('settings').upsert({ id: 1, factory_name: st, updated_at: new Date().toISOString() });
+      const { error } = await sb().from('settings').upsert({ id: 1, factory_name: st.factoryName, is_sample: st.isSample, updated_at: new Date().toISOString() });
       if (error) throw error;
     }
     for (const def of TABLES) {
@@ -146,6 +151,7 @@ export async function flush(): Promise<boolean> {
       const s = del.get(def.key);
       if (s?.size) {
         await sendDeletes(def, [...s]);
+        for (const id of s) known.get(def.key)?.delete(id);
         del.delete(def.key);
       }
     }
@@ -177,6 +183,8 @@ let unsubscribe: (() => void) | null = null;
 
 /** Put loaded data in the store without sending it back */
 export function hydrate(db: DB) {
+  known.clear();
+  for (const def of TABLES) known.set(def.key, new Set((db[def.key] as { id: string }[]).map((r) => r.id)));
   applyingRemote = true;
   useStore.setState({ ...db });
   applyingRemote = false;

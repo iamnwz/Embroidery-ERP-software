@@ -1,310 +1,312 @@
-// Entry forms. Each one opens in a popup and works like filling one row of an Excel sheet.
+// Entry forms. Each one saves ONE record; stock balance, item history, machine usage and the
+// company ledger are all calculated from these records, so nothing has to be entered twice.
 
-import { useMemo, useRef, useState } from 'react';
-import { ImagePlus } from 'lucide-react';
-import { Calc, Field, FormButtons, Modal, NumInput, Select, TextWithList, confirmAction } from './ui';
-import { ItemPicker } from './ItemPicker';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { Calc, Field, FormButtons, Modal, NumInput, Select, confirmAction } from './ui';
 import { notify } from './ui/toast';
+import { ItemPicker } from './ItemPicker';
 import { useStore } from '../store/store';
-import { byId, customerAccounts, laterPaymentsByOrder, orderTotal, stockByItem, supplierAccounts } from '../store/selectors';
-import { EXPENSE_CATEGORIES, GARMENTS, ORDER_STATUSES } from '../config';
-import { addDays, money, nextNo, num, today, uid } from '../lib/format';
-import { compressImage } from '../lib/files';
-import type { Customer, Expense, InventoryItem, Order, OrderStatus, ProductionEntry, Purchase, StockEntry, Supplier } from '../types';
+import { byId, companyAccounts, itemLabel, moveAmount, ratesFor, round2, stockAfter, stockByItem, suggestRate } from '../store/selectors';
+import { ALL_FIELDS, FIELD_LABELS, PAYMENT_METHODS, UNITS } from '../config';
+import { fmtDate, money, num, today, uid } from '../lib/format';
+import type { Category, Company, CompanyEntry, FieldKey, Item, Move, Rate } from '../types';
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-export const itemLabel = (i: InventoryItem) => `${i.name} ${i.type} — ${i.code}`;
+const sortedCompanies = (list: Company[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
 
-/* ================= Order ================= */
-export function OrderForm({ order, onClose }: { order?: Order; onClose: () => void }) {
+function useLookups() {
   const db = useStore();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const custName = order ? db.customers.find((c) => c.id === order.customerId)?.name ?? '' : '';
-  const [f, setF] = useState({
-    orderNo: order?.orderNo ?? nextNo('', db.orders.map((o) => o.orderNo)),
-    date: order?.date ?? today(),
-    customer: custName,
-    phone: '',
-    designNo: order?.designNo ?? '',
-    garment: order?.garment ?? '',
-    quantity: (order?.quantity ?? '') as number | '',
-    rate: (order?.rate ?? '') as number | '',
-    advance: (order?.advance ?? '') as number | '',
-    deliveryDate: order?.deliveryDate ?? addDays(today(), 20),
-    status: order?.status ?? ('Pending' as OrderStatus),
-    notes: order?.notes ?? '',
-    referenceImage: order?.referenceImage,
-  });
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
-  const isNewCustomer = f.customer.trim() !== '' && !db.customers.some((c) => same(c.name, f.customer));
-  const total = (Number(f.quantity) || 0) * (Number(f.rate) || 0);
-  const later = order ? laterPaymentsByOrder(db).get(order.id) || 0 : 0;
-  const produced = order ? db.production.filter((p) => p.orderId === order.id).reduce((s, p) => s + p.quantity, 0) : 0;
-  const balance = total - (Number(f.advance) || 0) - later;
-
-  const onImage = async (file?: File) => {
-    if (!file) return;
-    try {
-      set('referenceImage', await compressImage(file));
-    } catch {
-      notify('Could not read that image', 'error');
-    }
-  };
-
-  const save = () => {
-    if (!f.customer.trim()) return notify('Please enter the customer name', 'error');
-    if (!f.designNo.trim()) return notify('Please enter the design number', 'error');
-    if (!f.quantity) return notify('Please enter the quantity', 'error');
-    let customer = db.customers.find((c) => same(c.name, f.customer));
-    if (!customer) {
-      customer = { id: uid(), name: f.customer.trim(), phone: f.phone.trim() || undefined } as Customer;
-      db.save('customers', customer);
-    }
-    db.save('orders', {
-      id: order?.id ?? uid(),
-      orderNo: f.orderNo.trim(),
-      customerId: customer.id,
-      date: f.date,
-      designNo: f.designNo.trim(),
-      garment: f.garment.trim() || undefined,
-      referenceImage: f.referenceImage,
-      quantity: Number(f.quantity),
-      rate: Number(f.rate) || 0,
-      advance: Number(f.advance) || 0,
-      deliveryDate: f.deliveryDate,
-      status: f.status,
-      notes: f.notes.trim() || undefined,
-    });
-    notify(order ? `Order ${f.orderNo} saved` : `Order ${f.orderNo} added`);
-    onClose();
-  };
-
-  const del = async () => {
-    if (!order || !(await confirmAction(`Delete order ${order.orderNo}?`))) return;
-    db.deleteOrder(order.id);
-    notify('Order deleted');
-    onClose();
-  };
-
-  return (
-    <Modal title={order ? `Order ${order.orderNo}` : 'New order'} onClose={onClose} width={680} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={order ? del : undefined} />}>
-      <div className="form">
-        <Field label="Order No.">
-          <input className="input" value={f.orderNo} onChange={(e) => set('orderNo', e.target.value)} />
-        </Field>
-        <Field label="Date">
-          <input className="input" type="date" value={f.date} onChange={(e) => set('date', e.target.value)} />
-        </Field>
-        <Field label="Customer" hint={isNewCustomer ? 'New customer — will be added to Customers' : undefined}>
-          <TextWithList listId="customers-list" value={f.customer} onChange={(v) => set('customer', v)} options={db.customers.map((c) => c.name)} placeholder="Type or pick a name" />
-        </Field>
-        <Field label="Design No.">
-          <input className="input" value={f.designNo} onChange={(e) => set('designNo', e.target.value)} placeholder="e.g. 120" />
-        </Field>
-        {isNewCustomer && (
-          <Field label="New customer's phone (optional)" wide>
-            <input className="input" value={f.phone} onChange={(e) => set('phone', e.target.value)} placeholder="03xx-xxxxxxx" />
-          </Field>
-        )}
-        <Field label="Garment / product">
-          <TextWithList listId="garments-list" value={f.garment} onChange={(v) => set('garment', v)} options={GARMENTS} placeholder="e.g. Lehenga, Kameez" />
-        </Field>
-        <Field label="Quantity">
-          <NumInput value={f.quantity} onChange={(v) => set('quantity', v)} />
-        </Field>
-        <Field label="Rate (Rs)">
-          <NumInput value={f.rate} onChange={(v) => set('rate', v)} />
-        </Field>
-        <Field label="Advance (Rs)">
-          <NumInput value={f.advance} onChange={(v) => set('advance', v)} />
-        </Field>
-        <Field label="Delivery date">
-          <input className="input" type="date" value={f.deliveryDate} onChange={(e) => set('deliveryDate', e.target.value)} />
-        </Field>
-        <Field label="Status">
-          <Select value={f.status} onChange={(v) => set('status', v as OrderStatus)} options={ORDER_STATUSES} />
-        </Field>
-        <Calc
-          items={[
-            ['Total', money(total)],
-            ['Advance', money(Number(f.advance) || 0)],
-            ...(later ? ([['Paid later', money(later)]] as [string, string][]) : []),
-            ['Balance', money(balance), balance > 0 ? 'text-danger' : ''],
-            ...(order ? ([['Produced so far', `${num(produced)} of ${num(Number(f.quantity) || 0)}`]] as [string, string][]) : []),
-          ]}
-        />
-        <Field label="Notes" wide>
-          <textarea className="input" value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Garment, colours, fabric, anything to remember" />
-        </Field>
-        <Field label="Reference picture (optional)" wide>
-          <div className="upload">
-            <div className="upload-preview">{f.referenceImage ? <img src={f.referenceImage} alt="Reference" /> : <ImagePlus size={20} />}</div>
-            <button type="button" className="btn btn-sm" onClick={() => fileRef.current?.click()}>{f.referenceImage ? 'Change picture' : 'Add picture'}</button>
-            {f.referenceImage && <button type="button" className="btn btn-sm btn-ghost" onClick={() => set('referenceImage', undefined)}>Remove</button>}
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onImage(e.target.files?.[0])} />
-          </div>
-        </Field>
-      </div>
-    </Modal>
-  );
-}
-
-/* ================= Production ================= */
-export function ProductionForm({ entry, onClose }: { entry?: ProductionEntry; onClose: () => void }) {
-  const db = useStore();
-  const custs = useMemo(() => byId(db.customers), [db.customers]);
-  const last = [...db.production].sort((a, b) => b.date.localeCompare(a.date))[0];
-  const blank = (date: string) => ({ date, machineId: '', orderId: '', operatorId: '', quantity: '' as number | '', notes: '' });
-  const [f, setF] = useState(
-    entry
-      ? { date: entry.date, machineId: entry.machineId, orderId: entry.orderId ?? '', operatorId: entry.operatorId ?? '', quantity: entry.quantity as number | '', notes: entry.notes ?? '' }
-      : blank(today()),
-  );
-  const orders = db.orders
-    .filter((o) => !['Delivered', 'Cancelled'].includes(o.status) || o.id === f.orderId)
-    .sort((a, b) => Number(b.orderNo) - Number(a.orderNo) || b.orderNo.localeCompare(a.orderNo));
-  const operators = db.employees.filter((e) => e.active);
-
-  const pickMachine = (machineId: string) => {
-    // suggest the operator who last worked on this machine
-    const prev = [...db.production].filter((p) => p.machineId === machineId).sort((a, b) => b.date.localeCompare(a.date))[0];
-    setF((x) => ({ ...x, machineId, operatorId: x.operatorId || prev?.operatorId || '', orderId: x.orderId || prev?.orderId || '' }));
-  };
-
-  const save = (another: boolean) => {
-    if (!f.machineId) return notify('Please choose the machine', 'error');
-    if (!f.orderId) return notify('Please choose the design / order', 'error');
-    if (!f.quantity) return notify('Please enter the quantity', 'error');
-    const o = db.orders.find((x) => x.id === f.orderId);
-    db.save('production', {
-      id: entry?.id ?? uid(),
-      date: f.date,
-      machineId: f.machineId,
-      orderId: f.orderId,
-      designNo: o?.designNo ?? entry?.designNo ?? '',
-      operatorId: f.operatorId || undefined,
-      quantity: Number(f.quantity),
-      notes: f.notes.trim() || undefined,
-    });
-    notify('Production saved');
-    if (another) setF(blank(f.date));
-    else onClose();
-  };
-
-  const del = async () => {
-    if (!entry || !(await confirmAction('Delete this production entry?'))) return;
-    db.remove('production', entry.id);
-    onClose();
-  };
-
-  return (
-    <Modal
-      title={entry ? 'Edit production' : 'Add production'}
-      onClose={onClose}
-      footer={
-        <>
-          {entry && <button className="btn btn-ghost text-danger" onClick={del}>Delete</button>}
-          <span className="spacer" />
-          <button className="btn" onClick={onClose}>Cancel</button>
-          {!entry && <button className="btn" onClick={() => save(true)}>Save & add next</button>}
-          <button className="btn btn-primary" onClick={() => save(false)}>Save</button>
-        </>
-      }
-    >
-      <div className="form">
-        <Field label="Date">
-          <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-        </Field>
-        <Field label="Machine">
-          <Select value={f.machineId} onChange={pickMachine} placeholder="Choose machine…" options={db.machines.map((m) => ({ value: m.id, label: m.name }))} />
-        </Field>
-        <Field label="Design (order)" wide>
-          <Select
-            value={f.orderId}
-            onChange={(v) => setF({ ...f, orderId: v })}
-            placeholder="Choose design…"
-            options={orders.map((o) => ({ value: o.id, label: `Design ${o.designNo} — ${custs.get(o.customerId)?.name ?? ''} (Order ${o.orderNo}, ${o.quantity} pcs)` }))}
-          />
-        </Field>
-        <Field label="Operator">
-          <Select value={f.operatorId} onChange={(v) => setF({ ...f, operatorId: v })} placeholder="—" options={operators.map((e) => ({ value: e.id, label: e.name }))} />
-        </Field>
-        <Field label="Quantity">
-          <NumInput value={f.quantity} onChange={(v) => setF({ ...f, quantity: v })} />
-        </Field>
-        <Field label="Notes" wide>
-          <input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
-        </Field>
-      </div>
-      {!entry && last && <p className="hint-line">Tip: “Save & add next” keeps the date so you can enter all machines one after another.</p>}
-    </Modal>
-  );
-}
-
-/* ================= Stock IN / OUT ================= */
-export function StockForm({ type, itemId, onClose }: { type: 'IN' | 'OUT'; itemId?: string; onClose: () => void }) {
-  const db = useStore();
+  const cats = useMemo(() => byId(db.categories), [db.categories]);
   const stock = useMemo(() => stockByItem(db), [db]);
-  const [f, setF] = useState({ type, itemId: itemId ?? '', date: today(), qty: '' as number | '', note: '' });
-  const [saved, setSaved] = useState(0);
-  const item = db.items.find((i) => i.id === f.itemId);
-  const current = item ? stock.get(item.id) || 0 : 0;
-  const after = current + (f.type === 'IN' ? 1 : -1) * (Number(f.qty) || 0);
+  const accounts = useMemo(() => companyAccounts(db), [db]);
+  return { db, cats, stock, accounts };
+}
 
-  const save = (another: boolean) => {
+/** Footer: Delete (when editing) · Cancel · Save & add next · Save */
+export function MoveButtons({ onSave, onClose, onDelete, saved, addNext = true }: { onSave: (next: boolean) => void; onClose: () => void; onDelete?: () => void; saved: number; addNext?: boolean }) {
+  return (
+    <>
+      {onDelete && <button className="btn btn-ghost text-danger" onClick={onDelete}><Trash2 size={14} /> Delete</button>}
+      <span className="muted small">{saved > 0 ? `${saved} saved` : ''}</span>
+      <span className="spacer" />
+      <button className="btn" onClick={onClose}>{saved ? 'Done' : 'Cancel'}</button>
+      {addNext && <button className="btn" onClick={() => onSave(true)}>Save & add next</button>}
+      <button className="btn btn-primary" onClick={() => onSave(false)}>Save</button>
+    </>
+  );
+}
+
+/** Ask before deleting a movement; refuse if the stock would go below zero */
+async function deleteMove(m: Move, what: string, onDone: () => void) {
+  const db = useStore.getState();
+  if (stockAfter(db, m.itemId, undefined, m.id) < 0) return notify('Cannot delete: the stock of this item would go below zero. Delete or correct the later OUT entries first.', 'error');
+  if (!(await confirmAction(`Delete this ${what}? ${m.kind === 'IN' || m.kind === 'RETURN' ? 'Its stock and its company ledger line will both be removed.' : 'Its stock effect will be removed.'}`))) return;
+  db.remove('moves', m.id);
+  notify('Deleted');
+  onDone();
+}
+
+/** Opens the right form to view / correct any stock movement */
+export function MoveForm({ move, onClose }: { move: Move; onClose: () => void }) {
+  if (move.kind === 'IN') return <StockInForm move={move} onClose={onClose} />;
+  if (move.kind === 'OUT') return <StockOutForm move={move} onClose={onClose} />;
+  return <AdjustForm move={move} onClose={onClose} />;
+}
+
+/* ======================= Stock IN ======================= */
+export function StockInForm({ move, itemId, companyId, onClose }: { move?: Move; itemId?: string; companyId?: string; onClose: () => void }) {
+  const { db, cats, stock, accounts } = useLookups();
+  const [f, setF] = useState({
+    date: move?.date ?? today(),
+    companyId: move?.companyId ?? companyId ?? (itemId ? db.items.find((i) => i.id === itemId)?.companyId : undefined) ?? '',
+    billNo: move?.billNo ?? '',
+    itemId: move?.itemId ?? itemId ?? '',
+    qty: (move?.qty ?? '') as number | '',
+    rate: (move?.rate ?? '') as number | '',
+    note: move?.note ?? '',
+  });
+  const [rateTouched, setRateTouched] = useState(!!move);
+  const [saved, setSaved] = useState<{ amount: number }[]>([]);
+  const [pickerKey, setPickerKey] = useState(0);
+
+  // current rate for this item + company on this date (rate list, else the last purchase)
+  const suggestion = useMemo(() => (f.itemId ? suggestRate(db, f.itemId, f.companyId || undefined, f.date) : null), [db, f.itemId, f.companyId, f.date]);
+  // fill it in until the user types the bill rate themselves
+  useEffect(() => {
+    if (rateTouched || !f.itemId) return;
+    setF((x) => ({ ...x, rate: suggestion ? suggestion.rate : '' }));
+  }, [suggestion, f.itemId, rateTouched]);
+  const differs = suggestion !== null && f.rate !== '' && Number(f.rate) !== suggestion.rate;
+  const rateHint = !f.itemId
+    ? undefined
+    : !suggestion
+      ? (move ? 'Rate saved on this entry' : 'No rate on the rate list yet — type the bill rate')
+      : move && f.itemId === move.itemId && Number(f.rate) === move.rate
+        ? `Rate saved on this entry${differs ? ` · current rate is ${money(suggestion.rate)}` : ''}`
+        : differs
+          ? `Bill rate used · current rate is ${money(suggestion.rate)} (${suggestion.source})`
+          : `Current rate: ${money(suggestion.rate)} · ${suggestion.source}`;
+
+  const item = db.items.find((i) => i.id === f.itemId);
+  const amount = round2((Number(f.qty) || 0) * (Number(f.rate) || 0));
+  const draft: Move = { id: move?.id ?? 'draft', date: f.date, kind: 'IN', itemId: f.itemId, qty: Number(f.qty) || 0, companyId: f.companyId, billNo: f.billNo, rate: Number(f.rate) || 0 };
+  const stockNow = item ? stockAfter(db, item.id, undefined, move?.id) : 0;
+  const balNow = f.companyId ? (accounts.get(f.companyId)?.balance ?? 0) - (move && move.companyId === f.companyId ? moveAmount(move) : 0) : 0;
+  const billTotal = saved.reduce((s, x) => s + x.amount, 0);
+
+  const save = (next: boolean) => {
+    if (!f.companyId) return notify('Please choose the company', 'error');
     if (!f.itemId) return notify('Please choose the item', 'error');
-    if (!f.qty) return notify('Please enter the quantity', 'error');
-    if (after < 0) return notify(`Only ${num(current, 2)} in stock`, 'error');
-    const rec: StockEntry = { id: uid(), itemId: f.itemId, date: f.date, type: f.type, qty: Number(f.qty), note: f.note.trim() || undefined };
-    db.save('stock', rec);
-    notify(`${f.type === 'IN' ? 'Added' : 'Taken out'}: ${num(Number(f.qty), 2)} ${item ? itemLabel(item) : ''} — new balance ${num(after, 2)}`);
-    if (another) {
-      // keep IN/OUT, date and note; clear the item and quantity for the next line
-      setF({ ...f, itemId: '', qty: '' });
-      setSaved((n) => n + 1);
+    if (!f.qty || f.qty <= 0) return notify('Please enter the quantity', 'error');
+    if (f.rate === '' || f.rate < 0) return notify('Please enter the rate', 'error');
+    if (move && stockAfter(db, f.itemId, { ...draft, id: move.id }) < 0) return notify('This change would make the stock go below zero (later OUT entries already used it).', 'error');
+    if (move && move.itemId !== f.itemId && stockAfter(db, move.itemId, undefined, move.id) < 0) return notify('Cannot move this entry to another item: the old item’s stock would go below zero.', 'error');
+    const rec: Move = { id: move?.id ?? uid(), date: f.date, kind: 'IN', itemId: f.itemId, qty: Number(f.qty), companyId: f.companyId, billNo: f.billNo.trim() || undefined, rate: Number(f.rate), note: f.note.trim() || undefined };
+    db.save('moves', rec);
+    notify(`Stock IN saved: +${num(rec.qty, 2)} ${item ? itemLabel(item, cats) : ''} · ${money(amount)} credited to ${db.companies.find((c) => c.id === f.companyId)?.name}`);
+    if (next && !move) {
+      setSaved((s) => [...s, { amount }]);
+      setF({ ...f, itemId: '', qty: '', rate: '', note: '' });
+      setRateTouched(false);
+      setPickerKey((k) => k + 1);
     } else onClose();
   };
 
   return (
-    <Modal
-      title="Stock IN / OUT"
-      onClose={onClose}
-      width={600}
-      footer={
-        <>
-          <span className="muted small">{saved > 0 ? `${saved} saved` : ''}</span>
-          <span className="spacer" />
-          <button className="btn" onClick={onClose}>{saved ? 'Done' : 'Cancel'}</button>
-          <button className="btn" onClick={() => save(true)}>Save & add next</button>
-          <button className="btn btn-primary" onClick={() => save(false)}>Save</button>
-        </>
-      }
-    >
+    <Modal title={move ? 'Edit Stock IN' : 'Stock IN — material received'} onClose={onClose} width={680} footer={<MoveButtons onSave={save} onClose={onClose} saved={saved.length} addNext={!move} onDelete={move ? () => deleteMove(move, 'Stock IN', onClose) : undefined} />}>
       <div className="form">
-        <Field label="IN or OUT">
+        <Field label="Date">
+          <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+        </Field>
+        <Field label="Company">
+          <Select value={f.companyId} onChange={(v) => setF({ ...f, companyId: v })} placeholder="Choose company…" options={sortedCompanies(db.companies).map((c) => ({ value: c.id, label: c.name }))} />
+        </Field>
+        <Field label="Bill No.">
+          <input className="input" value={f.billNo} onChange={(e) => setF({ ...f, billNo: e.target.value })} placeholder="optional" />
+        </Field>
+        <Field label="Notes">
+          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+        </Field>
+        <Field label="Item" wide>
+          <ItemPicker key={pickerKey} items={db.items} categories={db.categories} stock={stock} value={f.itemId} onChange={(v) => setF({ ...f, itemId: v })} autoFocus={!move && !itemId && !!f.companyId} />
+        </Field>
+        <Field label={`Quantity${item?.unit ? ` (${item.unit})` : ''}`}>
+          <NumInput value={f.qty} onChange={(v) => setF({ ...f, qty: v })} />
+        </Field>
+        <Field label="Rate (Rs)" hint={rateHint}>
+          <NumInput value={f.rate} onChange={(v) => { setRateTouched(true); setF({ ...f, rate: v }); }} />
+        </Field>
+        <Calc
+          items={[
+            ['Total amount', money(amount), 'text-green'],
+            ...(item ? ([['Stock', `${num(stockNow, 2)} → ${num(stockNow + (Number(f.qty) || 0), 2)}`]] as [string, string][]) : []),
+            ...(f.companyId ? ([['Company balance', `${money(balNow)} → ${money(balNow + amount)}`]] as [string, string][]) : []),
+            ...(saved.length ? ([[`This bill so far (${saved.length})`, money(billTotal)]] as [string, string][]) : []),
+          ]}
+        />
+      </div>
+      <p className="hint-line">Saving adds the quantity to stock and a CREDIT of the total to the company’s ledger. “Save & add next” keeps the date, company and bill for the next item.</p>
+    </Modal>
+  );
+}
+
+/* ======================= Stock OUT ======================= */
+export function StockOutForm({ move, itemId, onClose }: { move?: Move; itemId?: string; onClose: () => void }) {
+  const { db, cats, stock } = useLookups();
+  const machines = db.machines.filter((m) => m.active || m.id === move?.machineId);
+  const [f, setF] = useState({
+    date: move?.date ?? today(),
+    itemId: move?.itemId ?? itemId ?? '',
+    qty: (move?.qty ?? '') as number | '',
+    machineId: move?.machineId ?? '',
+    note: move?.note ?? '',
+  });
+  const [saved, setSaved] = useState(0);
+  const [pickerKey, setPickerKey] = useState(0);
+  const item = db.items.find((i) => i.id === f.itemId);
+  const available = item ? stockAfter(db, item.id, undefined, move?.id) : 0;
+  const after = round2(available - (Number(f.qty) || 0));
+
+  const save = (next: boolean) => {
+    if (!f.itemId) return notify('Please choose the item', 'error');
+    if (!f.qty || f.qty <= 0) return notify('Please enter the quantity', 'error');
+    if (!f.machineId) return notify('Please choose the machine this material is going to', 'error');
+    if (after < 0) return notify(`Only ${num(available, 2)} in stock. Record a Stock IN or an adjustment first.`, 'error');
+    const rec: Move = { id: move?.id ?? uid(), date: f.date, kind: 'OUT', itemId: f.itemId, qty: Number(f.qty), machineId: f.machineId, note: f.note.trim() || undefined };
+    db.save('moves', rec);
+    notify(`Stock OUT saved: −${num(rec.qty, 2)} ${item ? itemLabel(item, cats) : ''} → ${db.machines.find((m) => m.id === f.machineId)?.name}`);
+    if (next && !move) {
+      setSaved((n) => n + 1);
+      setF({ ...f, itemId: '', qty: '', note: '' });
+      setPickerKey((k) => k + 1);
+    } else onClose();
+  };
+
+  return (
+    <Modal title={move ? 'Edit Stock OUT' : 'Stock OUT — material issued to a machine'} onClose={onClose} width={640} footer={<MoveButtons onSave={save} onClose={onClose} saved={saved} addNext={!move} onDelete={move ? () => deleteMove(move, 'Stock OUT', onClose) : undefined} />}>
+      <div className="form">
+        <Field label="Date">
+          <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+        </Field>
+        <Field label="Notes / purpose">
+          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="optional" />
+        </Field>
+        <Field label="Machine" wide>
+          <div className="machine-pick">
+            {machines.map((m) => (
+              <button type="button" key={m.id} className={`mbtn ${f.machineId === m.id ? 'on' : ''}`} onClick={() => setF({ ...f, machineId: m.id })}>{m.name}</button>
+            ))}
+            {machines.length === 0 && <span className="muted small">No machines yet — add them on the Machines page.</span>}
+          </div>
+        </Field>
+        <Field label="Item" wide>
+          <ItemPicker key={pickerKey} items={db.items} categories={db.categories} stock={stock} value={f.itemId} onChange={(v) => setF({ ...f, itemId: v })} autoFocus={!move && !itemId} />
+        </Field>
+        <Field label={`Quantity${item?.unit ? ` (${item.unit})` : ''}`}>
+          <NumInput value={f.qty} onChange={(v) => setF({ ...f, qty: v })} />
+        </Field>
+        <div />
+        {item && <Calc items={[['Available now', num(available, 2)], ['Issuing', num(Number(f.qty) || 0, 2)], ['Left after', num(after, 2), after < 0 ? 'text-danger' : 'text-green']]} />}
+      </div>
+      <p className="hint-line">Stock OUT reduces stock and is added to the machine’s usage. It does not change any company account. “Save & add next” keeps the date and machine.</p>
+    </Modal>
+  );
+}
+
+/* ======================= Return to company / stock correction ======================= */
+export function AdjustForm({ move, itemId, onClose }: { move?: Move; itemId?: string; onClose: () => void }) {
+  const { db, stock, accounts } = useLookups();
+  const [kind, setKind] = useState<'RETURN' | 'ADJ'>(move?.kind === 'ADJ' ? 'ADJ' : move?.kind === 'RETURN' ? 'RETURN' : 'ADJ');
+  const [f, setF] = useState({
+    date: move?.date ?? today(),
+    itemId: move?.itemId ?? itemId ?? '',
+    qty: (move ? Math.abs(move.qty) : '') as number | '',
+    direction: (move && move.kind === 'ADJ' && move.qty > 0 ? 'add' : 'remove') as 'add' | 'remove',
+    companyId: move?.companyId ?? '',
+    billNo: move?.billNo ?? '',
+    rate: (move?.rate ?? '') as number | '',
+    note: move?.note ?? '',
+  });
+  const item = db.items.find((i) => i.id === f.itemId);
+  const available = item ? stockAfter(db, item.id, undefined, move?.id) : 0;
+  const delta = kind === 'ADJ' && f.direction === 'add' ? Number(f.qty) || 0 : -(Number(f.qty) || 0);
+  const amount = kind === 'RETURN' ? round2((Number(f.qty) || 0) * (Number(f.rate) || 0)) : 0;
+  const bal = f.companyId ? (accounts.get(f.companyId)?.balance ?? 0) + (move?.kind === 'RETURN' && move.companyId === f.companyId ? moveAmount(move) : 0) : 0;
+
+  // suggest the rate of the last purchase from that company for a return
+  useEffect(() => {
+    if (kind !== 'RETURN' || move || !f.itemId || !f.companyId) return;
+    const s = suggestRate(useStore.getState(), f.itemId, f.companyId, f.date);
+    if (s) setF((x) => ({ ...x, rate: s.rate }));
+  }, [kind, f.itemId, f.companyId, f.date, move]);
+
+  const save = () => {
+    if (!f.itemId) return notify('Please choose the item', 'error');
+    if (!f.qty || f.qty <= 0) return notify('Please enter the quantity', 'error');
+    if (kind === 'RETURN' && !f.companyId) return notify('Please choose the company the material went back to', 'error');
+    if (kind === 'ADJ' && !f.note.trim()) return notify('Please write the reason (e.g. EMPTY, counting difference)', 'error');
+    if (available + delta < 0) return notify(`Only ${num(available, 2)} in stock.`, 'error');
+    const rec: Move =
+      kind === 'RETURN'
+        ? { id: move?.id ?? uid(), date: f.date, kind: 'RETURN', itemId: f.itemId, qty: Number(f.qty), companyId: f.companyId, billNo: f.billNo.trim() || undefined, rate: Number(f.rate) || 0, note: f.note.trim() || undefined }
+        : { id: move?.id ?? uid(), date: f.date, kind: 'ADJ', itemId: f.itemId, qty: delta, note: f.note.trim() };
+    db.save('moves', rec);
+    notify(kind === 'RETURN' ? `Return saved: stock −${num(rec.qty, 2)}, ${money(amount)} debited from the company` : `Stock corrected by ${delta > 0 ? '+' : ''}${num(delta, 2)}`);
+    onClose();
+  };
+
+  return (
+    <Modal title={move ? 'Edit adjustment / return' : 'Adjustment or return'} onClose={onClose} width={640} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={move ? () => deleteMove(move, kind === 'RETURN' ? 'return' : 'adjustment', onClose) : undefined} />}>
+      <div className="form">
+        <Field label="What happened?" wide>
           <div className="inout">
-            <button type="button" className={f.type === 'IN' ? 'on-in' : ''} onClick={() => setF({ ...f, type: 'IN' })}>IN (came in)</button>
-            <button type="button" className={f.type === 'OUT' ? 'on-out' : ''} onClick={() => setF({ ...f, type: 'OUT' })}>OUT (used / issued)</button>
+            <button type="button" className={kind === 'ADJ' ? 'on-in' : ''} onClick={() => !move && setKind('ADJ')} disabled={!!move && kind !== 'ADJ'}>Stock correction (count / EMPTY)</button>
+            <button type="button" className={kind === 'RETURN' ? 'on-out' : ''} onClick={() => !move && setKind('RETURN')} disabled={!!move && kind !== 'RETURN'}>Returned to company</button>
           </div>
         </Field>
         <Field label="Date">
           <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
         </Field>
+        {kind === 'ADJ' ? (
+          <Field label="Change">
+            <div className="inout">
+              <button type="button" className={f.direction === 'remove' ? 'on-out' : ''} onClick={() => setF({ ...f, direction: 'remove' })}>− Less than recorded</button>
+              <button type="button" className={f.direction === 'add' ? 'on-in' : ''} onClick={() => setF({ ...f, direction: 'add' })}>+ More than recorded</button>
+            </div>
+          </Field>
+        ) : (
+          <Field label="Company">
+            <Select value={f.companyId} onChange={(v) => setF({ ...f, companyId: v })} placeholder="Choose company…" options={sortedCompanies(db.companies).map((c) => ({ value: c.id, label: c.name }))} />
+          </Field>
+        )}
         <Field label="Item" wide>
-          <ItemPicker key={saved} items={db.items} stock={stock} value={f.itemId} onChange={(v) => setF({ ...f, itemId: v })} autoFocus={!itemId} />
+          <ItemPicker items={db.items} categories={db.categories} stock={stock} value={f.itemId} onChange={(v) => setF({ ...f, itemId: v })} />
         </Field>
         <Field label="Quantity">
           <NumInput value={f.qty} onChange={(v) => setF({ ...f, qty: v })} />
         </Field>
-        <Field label="Note" hint={f.type === 'OUT' ? 'e.g. Machine 3 — Design 120' : 'Bought from a supplier? Use Purchases instead.'}>
-          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+        {kind === 'RETURN' ? (
+          <Field label="Rate (Rs)" hint="Normally the rate it was bought at">
+            <NumInput value={f.rate} onChange={(v) => setF({ ...f, rate: v })} />
+          </Field>
+        ) : (
+          <div />
+        )}
+        {kind === 'RETURN' && (
+          <Field label="Bill / return slip No.">
+            <input className="input" value={f.billNo} onChange={(e) => setF({ ...f, billNo: e.target.value })} />
+          </Field>
+        )}
+        <Field label={kind === 'ADJ' ? 'Reason (required)' : 'Notes'} wide={kind === 'ADJ'}>
+          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder={kind === 'ADJ' ? 'e.g. EMPTY cones, counting difference, damaged' : 'e.g. wrong colour'} />
         </Field>
         {item && (
           <Calc
             items={[
-              ['In stock now', num(current, 2)],
-              [f.type === 'IN' ? '+ IN' : '− OUT', num(Number(f.qty) || 0, 2)],
-              ['New balance', num(after, 2), after < 0 ? 'text-danger' : 'text-green'],
+              ['Stock', `${num(available, 2)} → ${num(available + delta, 2)}`, available + delta < 0 ? 'text-danger' : ''],
+              ...(kind === 'RETURN' && f.companyId ? ([['Company balance', `${money(bal)} → ${money(bal - amount)}`]] as [string, string][]) : []),
+              [kind === 'RETURN' ? 'Ledger' : 'Money', kind === 'RETURN' ? `DEBIT ${money(amount)}` : 'No effect on any company'],
             ]}
           />
         )}
@@ -313,205 +315,362 @@ export function StockForm({ type, itemId, onClose }: { type: 'IN' | 'OUT'; itemI
   );
 }
 
-/* ================= Purchase ================= */
-export function PurchaseForm({ purchase, onClose }: { purchase?: Purchase; onClose: () => void }) {
-  const db = useStore();
+/* ======================= Company payment / ledger adjustment ======================= */
+export function EntryForm({ entry, companyId, kind: kindProp = 'PAYMENT', onClose }: { entry?: CompanyEntry; companyId?: string; kind?: 'PAYMENT' | 'ADJUSTMENT'; onClose: () => void }) {
+  const { db, accounts } = useLookups();
+  const kind = entry?.kind ?? kindProp;
   const [f, setF] = useState({
-    date: purchase?.date ?? today(),
-    supplier: purchase ? db.suppliers.find((s) => s.id === purchase.supplierId)?.name ?? '' : '',
-    itemId: purchase?.itemId ?? '',
-    qty: (purchase?.qty ?? '') as number | '',
-    rate: (purchase?.rate ?? '') as number | '',
-    paid: (purchase?.paid ?? '') as number | '',
-    billNo: purchase?.billNo ?? '',
-    notes: purchase?.notes ?? '',
+    companyId: entry?.companyId ?? companyId ?? '',
+    date: entry?.date ?? today(),
+    amount: (entry?.amount ?? '') as number | '',
+    side: entry?.side ?? ('DEBIT' as 'DEBIT' | 'CREDIT'),
+    method: entry?.method ?? 'Cash',
+    reference: entry?.reference ?? '',
+    note: entry?.note ?? '',
   });
-  const stock = useMemo(() => stockByItem(db), [db]);
-  const amount = (Number(f.qty) || 0) * (Number(f.rate) || 0);
-  const isNewSupplier = f.supplier.trim() !== '' && !db.suppliers.some((s) => same(s.name, f.supplier));
+  const bal = f.companyId ? (accounts.get(f.companyId)?.balance ?? 0) - (entry && entry.companyId === f.companyId ? (entry.side === 'CREDIT' ? entry.amount : -entry.amount) : 0) : 0;
+  const after = bal + (f.side === 'CREDIT' && kind === 'ADJUSTMENT' ? 1 : -1) * (Number(f.amount) || 0);
 
   const save = () => {
-    if (!f.supplier.trim()) return notify('Please enter the supplier', 'error');
-    if (!f.itemId) return notify('Please choose the item', 'error');
-    if (!f.qty) return notify('Please enter the quantity', 'error');
-    let sup = db.suppliers.find((s) => same(s.name, f.supplier));
-    if (!sup) {
-      sup = { id: uid(), name: f.supplier.trim() } as Supplier;
-      db.save('suppliers', sup);
-    }
-    db.savePurchase({
-      id: purchase?.id ?? uid(),
+    if (!f.companyId) return notify('Please choose the company', 'error');
+    if (!f.amount || f.amount <= 0) return notify('Please enter the amount', 'error');
+    if (kind === 'ADJUSTMENT' && !f.note.trim()) return notify('Please write the reason for the adjustment', 'error');
+    db.save('entries', {
+      id: entry?.id ?? uid(),
+      companyId: f.companyId,
       date: f.date,
-      supplierId: sup.id,
-      itemId: f.itemId,
-      qty: Number(f.qty),
-      rate: Number(f.rate) || 0,
-      paid: Number(f.paid) || 0,
-      billNo: f.billNo.trim() || undefined,
-      notes: f.notes.trim() || undefined,
+      kind,
+      side: kind === 'PAYMENT' ? 'DEBIT' : f.side,
+      amount: Number(f.amount),
+      method: kind === 'PAYMENT' ? f.method : undefined,
+      reference: f.reference.trim() || undefined,
+      note: f.note.trim() || undefined,
     });
-    notify(purchase ? 'Purchase saved' : 'Purchase added — stock updated');
+    notify(kind === 'PAYMENT' ? `Payment of ${money(Number(f.amount))} saved` : 'Adjustment saved');
     onClose();
   };
-
   const del = async () => {
-    if (!purchase || !(await confirmAction('Delete this purchase? Its quantity will also be removed from stock.'))) return;
-    db.deletePurchase(purchase.id);
+    if (!entry || !(await confirmAction(`Delete this ${kind === 'PAYMENT' ? 'payment' : 'adjustment'} of ${money(entry.amount)}? The company balance will change back.`))) return;
+    db.remove('entries', entry.id);
     onClose();
   };
 
   return (
-    <Modal title={purchase ? 'Edit purchase' : 'New purchase'} onClose={onClose} width={620} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={purchase ? del : undefined} />}>
+    <Modal title={kind === 'PAYMENT' ? (entry ? 'Edit payment' : 'Payment to company') : entry ? 'Edit ledger adjustment' : 'Ledger adjustment'} onClose={onClose} width={560} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={entry ? del : undefined} />}>
       <div className="form">
+        <Field label="Company">
+          <Select value={f.companyId} onChange={(v) => setF({ ...f, companyId: v })} placeholder="Choose company…" options={sortedCompanies(db.companies).map((c) => ({ value: c.id, label: c.name }))} />
+        </Field>
         <Field label="Date">
           <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
         </Field>
-        <Field label="Supplier" hint={isNewSupplier ? 'New supplier — will be added to the list' : undefined}>
-          <TextWithList listId="suppliers-list" value={f.supplier} onChange={(v) => setF({ ...f, supplier: v })} options={db.suppliers.map((s) => s.name)} placeholder="Type or pick a name" />
+        {kind === 'ADJUSTMENT' && (
+          <Field label="Type" wide>
+            <div className="inout">
+              <button type="button" className={f.side === 'DEBIT' ? 'on-in' : ''} onClick={() => setF({ ...f, side: 'DEBIT' })}>DEBIT — we owe less (discount, correction)</button>
+              <button type="button" className={f.side === 'CREDIT' ? 'on-out' : ''} onClick={() => setF({ ...f, side: 'CREDIT' })}>CREDIT — we owe more</button>
+            </div>
+          </Field>
+        )}
+        <Field label="Amount (Rs)">
+          <NumInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />
         </Field>
+        {kind === 'PAYMENT' ? (
+          <Field label="Paid by">
+            <div className="machine-pick">
+              {PAYMENT_METHODS.map((m) => (
+                <button type="button" key={m} className={`mbtn ${f.method === m ? 'on' : ''}`} onClick={() => setF({ ...f, method: m })}>{m}</button>
+              ))}
+            </div>
+          </Field>
+        ) : (
+          <div />
+        )}
+        <Field label="Reference / Transaction ID">
+          <input className="input" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} placeholder="optional" />
+        </Field>
+        <Field label={kind === 'ADJUSTMENT' ? 'Reason (required)' : 'Notes'}>
+          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+        </Field>
+        {f.companyId && <Calc items={[['Balance now', money(bal)], ['After this entry', money(after), after < 0 ? 'text-danger' : 'text-green']]} />}
+      </div>
+      <p className="hint-line">{kind === 'PAYMENT' ? 'A payment is a DEBIT in the company ledger. It does not change any stock.' : 'Use an adjustment only for corrections that are not a purchase, return or payment. It does not change any stock.'}</p>
+    </Modal>
+  );
+}
+
+/* ======================= Rate list entry ======================= */
+export function RateForm({ rate, itemId, companyId, onClose }: { rate?: Rate; itemId?: string; companyId?: string; onClose: () => void }) {
+  const { db, cats, stock } = useLookups();
+  // a new rate carries on the GAZ of the previous rate for the same item + company (or the item's own GAZ)
+  const gazFor = (iid: string, cid: string) => (rate ? rate.gaz : ratesFor(db, iid, cid || null)[0]?.gaz ?? db.items.find((i) => i.id === iid)?.gaz) ?? '';
+  const [f, setF] = useState({
+    itemId: rate?.itemId ?? itemId ?? '',
+    companyId: rate?.companyId ?? companyId ?? '',
+    rate: (rate?.rate ?? '') as number | '',
+    effectiveDate: rate?.effectiveDate ?? today(),
+    gaz: gazFor(rate?.itemId ?? itemId ?? '', rate?.companyId ?? companyId ?? ''),
+    note: rate?.note ?? '',
+  });
+  const history = f.itemId ? ratesFor(db, f.itemId, f.companyId || null) : [];
+  const item = db.items.find((i) => i.id === f.itemId);
+
+  const save = () => {
+    if (!f.itemId) return notify('Please choose the item', 'error');
+    if (f.rate === '' || f.rate < 0) return notify('Please enter the rate', 'error');
+    const clash = db.rates.find((r) => r.id !== rate?.id && r.itemId === f.itemId && (r.companyId ?? '') === f.companyId && r.effectiveDate === f.effectiveDate);
+    if (clash) return notify(`There is already a rate (${money(clash.rate)}) for this item and company from ${fmtDate(f.effectiveDate)}. Open it to change it, or pick another date.`, 'error');
+    db.save('rates', { id: rate?.id ?? uid(), itemId: f.itemId, companyId: f.companyId || undefined, rate: Number(f.rate), effectiveDate: f.effectiveDate, gaz: f.gaz.trim() || undefined, note: f.note.trim() || undefined });
+    notify(rate ? 'Rate corrected' : `New rate saved from ${fmtDate(f.effectiveDate)}`);
+    onClose();
+  };
+  const del = async () => {
+    if (!rate || !(await confirmAction('Delete this rate from the list? Purchases already saved keep their own rate.'))) return;
+    db.remove('rates', rate.id);
+    onClose();
+  };
+
+  return (
+    <Modal title={rate ? 'Correct a rate' : 'New rate'} onClose={onClose} width={620} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={rate ? del : undefined} />}>
+      <div className="form">
         <Field label="Item" wide>
-          <ItemPicker items={db.items} stock={stock} value={f.itemId} onChange={(v) => setF({ ...f, itemId: v, rate: f.rate === '' ? db.items.find((i) => i.id === v)?.rate ?? '' : f.rate })} />
+          <ItemPicker items={db.items} categories={db.categories} stock={stock} value={f.itemId} onChange={(v) => { const cid = f.companyId || db.items.find((i) => i.id === v)?.companyId || ''; setF({ ...f, itemId: v, companyId: cid, gaz: gazFor(v, cid) }); }} />
         </Field>
-        <Field label="Quantity">
-          <NumInput value={f.qty} onChange={(v) => setF({ ...f, qty: v })} />
+        <Field label="Company">
+          <Select value={f.companyId} onChange={(v) => setF({ ...f, companyId: v, gaz: gazFor(f.itemId, v) })} placeholder="Any company" options={sortedCompanies(db.companies).map((c) => ({ value: c.id, label: c.name }))} />
+        </Field>
+        <Field label="Rate from (date)">
+          <input className="input" type="date" value={f.effectiveDate} onChange={(e) => setF({ ...f, effectiveDate: e.target.value })} />
         </Field>
         <Field label="Rate (Rs)">
           <NumInput value={f.rate} onChange={(v) => setF({ ...f, rate: v })} />
         </Field>
-        <Field label="Paid now (Rs)" hint="Leave empty if bought on credit">
-          <NumInput value={f.paid} onChange={(v) => setF({ ...f, paid: v })} />
+        <Field label="GAZ (optional)">
+          <input className="input" value={f.gaz} onChange={(e) => setF({ ...f, gaz: e.target.value })} />
         </Field>
-        <Field label="Bill No.">
-          <input className="input" value={f.billNo} onChange={(e) => setF({ ...f, billNo: e.target.value })} />
+        <Field label="Notes" wide>
+          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
         </Field>
-        <Calc items={[['Amount', money(amount)], ['Paid', money(Number(f.paid) || 0)], ['Balance', money(amount - (Number(f.paid) || 0)), amount - (Number(f.paid) || 0) > 0 ? 'text-danger' : '']]} />
+      </div>
+      {item && (
+        <div style={{ marginTop: 14 }}>
+          <div className="field-label" style={{ marginBottom: 6 }}>Earlier rates — {itemLabel(item, cats)} · {db.companies.find((c) => c.id === f.companyId)?.name ?? 'any company'}</div>
+          {history.length === 0 ? (
+            <p className="muted small">No rates yet.</p>
+          ) : (
+            <div className="rate-hist">
+              {history.map((r) => (
+                <span key={r.id} className={r.id === rate?.id ? 'cur' : ''}>{fmtDate(r.effectiveDate)}: <b>{money(r.rate)}</b></span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <p className="hint-line">{rate ? 'Correcting changes this rate-list row only. Purchases already saved keep the rate they were saved with.' : 'When the rate changes, add a new rate with the new date — the old rate stays in the history.'}</p>
+    </Modal>
+  );
+}
+
+/* ======================= Item ======================= */
+export function ItemForm({ item, categoryId, onClose }: { item?: Item; categoryId?: string; onClose: () => void }) {
+  const { db, stock } = useLookups();
+  const cats = [...db.categories].sort((a, b) => a.sort - b.sort);
+  const [f, setF] = useState<Record<string, string | number | boolean | ''>>({
+    categoryId: item?.categoryId ?? categoryId ?? cats[0]?.id ?? '',
+    group: item?.group ?? '',
+    name: item?.name ?? '',
+    size: item?.size ?? '',
+    type: item?.type ?? '',
+    code: item?.code ?? '',
+    description: item?.description ?? '',
+    gaz: item?.gaz ?? '',
+    unit: item?.unit ?? '',
+    companyId: item?.companyId ?? '',
+    openingQty: item?.openingQty ?? '',
+    openingRate: item?.openingRate ?? '',
+    minQty: item?.minQty ?? '',
+    notes: item?.notes ?? '',
+    active: item?.active ?? true,
+  });
+  const cat: Category | undefined = db.categories.find((c) => c.id === f.categoryId);
+  const fields: FieldKey[] = cat?.fields?.length ? cat.fields : ['name'];
+  const set = (k: string, v: string | number | boolean | '') => setF((x) => ({ ...x, [k]: v }));
+  const str = (k: string) => String(f[k] ?? '').trim();
+
+  const save = () => {
+    if (!cat) return notify('Please choose a category', 'error');
+    const ident = fields.filter((x) => x !== 'gaz');
+    if (!ident.some((k) => str(k))) return notify(`Please fill at least one of: ${ident.map((k) => FIELD_LABELS[k]).join(', ')}`, 'error');
+    const dup = db.items.find((i) => i.id !== item?.id && i.categoryId === cat.id && ident.every((k) => same(String((i as unknown as Record<string, unknown>)[k] ?? ''), str(k))));
+    if (dup) return notify('This item already exists in this category.', 'error');
+    const rec: Item = {
+      id: item?.id ?? uid(),
+      categoryId: cat.id,
+      active: Boolean(f.active),
+      openingQty: Number(f.openingQty) || 0,
+      openingRate: f.openingRate === '' ? undefined : Number(f.openingRate),
+      minQty: f.minQty === '' ? undefined : Number(f.minQty),
+      unit: str('unit') || cat.unit || undefined,
+      companyId: str('companyId') || undefined,
+      notes: str('notes') || undefined,
+    };
+    for (const k of ALL_FIELDS) {
+      const v = str(k);
+      if (fields.includes(k) && v) (rec as unknown as Record<string, string>)[k] = v;
+    }
+    if (item && rec.openingQty !== item.openingQty && stockAfter({ items: [rec], moves: db.moves }, rec.id) < 0) return notify('With this opening stock the current balance would be below zero.', 'error');
+    db.save('items', rec);
+    notify(item ? 'Item saved' : 'Item added');
+    onClose();
+  };
+  const del = async () => {
+    if (!item) return;
+    if (db.moves.some((m) => m.itemId === item.id)) return notify('This item has stock entries, so it cannot be deleted. Untick “In use” to hide it instead.', 'error');
+    if (await confirmAction('Delete this item (and its rate-list rows)?')) {
+      db.deleteItem(item.id);
+      onClose();
+    }
+  };
+
+  return (
+    <Modal title={item ? 'Edit item' : 'Add item'} onClose={onClose} width={620} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={item ? del : undefined} />}>
+      <div className="form">
+        <Field label="Category">
+          <Select value={String(f.categoryId)} onChange={(v) => set('categoryId', v)} options={cats.map((c) => ({ value: c.id, label: c.name }))} />
+        </Field>
+        <div />
+        {fields.map((k) =>
+          k === 'group' ? (
+            <Field key={k} label="Group">
+              <input className="input" list="item-groups" value={String(f.group)} onChange={(e) => set('group', e.target.value)} placeholder={cat?.groups[0] ?? ''} />
+              <datalist id="item-groups">{cat?.groups.map((g) => <option key={g} value={g} />)}</datalist>
+            </Field>
+          ) : (
+            <Field key={k} label={FIELD_LABELS[k]}>
+              <input className="input" value={String(f[k])} onChange={(e) => set(k, e.target.value)} />
+            </Field>
+          ),
+        )}
+        {fields.length % 2 === 1 && <div />}
+        <Field label="Unit">
+          <input className="input" list="units" value={String(f.unit)} onChange={(e) => set('unit', e.target.value)} placeholder={cat?.unit ?? 'optional'} />
+          <datalist id="units">{UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+        </Field>
+        <Field label="Usual company">
+          <Select value={String(f.companyId)} onChange={(v) => set('companyId', v)} placeholder="—" options={sortedCompanies(db.companies).map((c) => ({ value: c.id, label: c.name }))} />
+        </Field>
+        <Field label="Opening stock" hint={item ? `Stock in hand when the item was set up. Now in stock: ${num(stock.get(item.id) || 0, 2)}` : 'Stock already in hand today'}>
+          <NumInput value={f.openingQty as number | ''} onChange={(v) => set('openingQty', v)} />
+        </Field>
+        <Field label="Opening rate (Rs)" hint="Rate of that opening stock (for stock value)">
+          <NumInput value={f.openingRate as number | ''} onChange={(v) => set('openingRate', v)} />
+        </Field>
+        <Field label="Low stock alert at" hint="Shows “Low” when stock reaches this">
+          <NumInput value={f.minQty as number | ''} onChange={(v) => set('minQty', v)} />
+        </Field>
+        <Field label="Notes">
+          <input className="input" value={String(f.notes)} onChange={(e) => set('notes', e.target.value)} />
+        </Field>
+        {item && (
+          <label className="row small" style={{ gridColumn: '1 / -1', cursor: 'pointer' }}>
+            <input type="checkbox" checked={Boolean(f.active)} onChange={(e) => set('active', e.target.checked)} /> In use (untick to hide an old item without losing its history)
+          </label>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* ======================= Company ======================= */
+export function CompanyForm({ company, onClose }: { company?: Company; onClose: () => void }) {
+  const db = useStore();
+  const [f, setF] = useState({
+    name: company?.name ?? '',
+    phone: company?.phone ?? '',
+    city: company?.city ?? '',
+    notes: company?.notes ?? '',
+    openingBalance: (company?.openingBalance ?? '') as number | '',
+    openingDate: company?.openingDate ?? today(),
+  });
+  const save = () => {
+    if (!f.name.trim()) return notify('Please enter the company name', 'error');
+    if (db.companies.some((c) => c.id !== company?.id && same(c.name, f.name))) return notify('A company with this name already exists.', 'error');
+    const ob = Number(f.openingBalance) || 0;
+    db.save('companies', {
+      id: company?.id ?? uid(),
+      name: f.name.trim(),
+      phone: f.phone.trim() || undefined,
+      city: f.city.trim() || undefined,
+      notes: f.notes.trim() || undefined,
+      openingBalance: ob,
+      openingDate: ob || company?.openingDate ? f.openingDate : undefined,
+    });
+    notify(company ? 'Company saved' : 'Company added');
+    onClose();
+  };
+  const del = async () => {
+    if (!company) return;
+    if (db.moves.some((m) => m.companyId === company.id) || db.entries.some((e) => e.companyId === company.id)) return notify('This company has ledger entries, so it cannot be deleted.', 'error');
+    if (await confirmAction(`Delete ${company.name}?`)) {
+      db.remove('companies', company.id);
+      // rate-list rows of this company become "any company" (same as the database does)
+      for (const r of db.rates.filter((x) => x.companyId === company.id)) db.save('rates', { ...r, companyId: undefined });
+      onClose();
+    }
+  };
+  return (
+    <Modal title={company ? 'Edit company' : 'Add company'} onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={company ? del : undefined} />}>
+      <div className="form">
+        <Field label="Company name" wide>
+          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. ARSHAD" />
+        </Field>
+        <Field label="Phone">
+          <input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        </Field>
+        <Field label="City">
+          <input className="input" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} />
+        </Field>
+        <Field label="Opening balance (Rs)" hint="Amount already payable from your old records (0 if none)">
+          <NumInput value={f.openingBalance} onChange={(v) => setF({ ...f, openingBalance: v })} />
+        </Field>
+        <Field label="As on date">
+          <input className="input" type="date" value={f.openingDate} onChange={(e) => setF({ ...f, openingDate: e.target.value })} />
+        </Field>
         <Field label="Notes" wide>
           <input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
         </Field>
       </div>
-      <p className="hint-line">The quantity is added to Inventory automatically.</p>
     </Modal>
   );
 }
 
-/* ================= Expense ================= */
-export function ExpenseForm({ expense, onClose }: { expense?: Expense; onClose: () => void }) {
+/* ======================= Machines ======================= */
+export function MachinesForm({ onClose }: { onClose: () => void }) {
   const db = useStore();
-  const [f, setF] = useState({
-    date: expense?.date ?? today(),
-    title: expense?.title ?? '',
-    category: expense?.category ?? '',
-    amount: (expense?.amount ?? '') as number | '',
-    notes: expense?.notes ?? '',
-  });
-  const categories = [...new Set([...EXPENSE_CATEGORIES, ...db.expenses.map((e) => e.category)])];
-  const save = () => {
-    if (!f.title.trim()) return notify('Please enter what the expense was for', 'error');
-    if (!f.amount) return notify('Please enter the amount', 'error');
-    db.save('expenses', { id: expense?.id ?? uid(), date: f.date, title: f.title.trim(), category: f.category.trim() || 'Other', amount: Number(f.amount), notes: f.notes.trim() || undefined });
-    notify('Expense saved');
-    onClose();
-  };
-  const del = async () => {
-    if (!expense || !(await confirmAction(`Delete "${expense.title}"?`))) return;
-    db.remove('expenses', expense.id);
-    onClose();
+  const [name, setName] = useState('');
+  const add = () => {
+    if (!name.trim()) return;
+    if (db.machines.some((m) => same(m.name, name))) return notify('This machine is already on the list', 'error');
+    db.save('machines', { id: uid(), name: name.trim(), active: true });
+    setName('');
   };
   return (
-    <Modal title={expense ? 'Edit expense' : 'Add expense'} onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={expense ? del : undefined} />}>
-      <div className="form">
-        <Field label="Date">
-          <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-        </Field>
-        <Field label="Amount (Rs)">
-          <NumInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />
-        </Field>
-        <Field label="Expense" wide>
-          <input className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Generator diesel" />
-        </Field>
-        <Field label="Category">
-          <TextWithList listId="exp-cat-list" value={f.category} onChange={(v) => setF({ ...f, category: v })} options={categories} placeholder="Type or pick" />
-        </Field>
-        <Field label="Notes">
-          <input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
-        </Field>
+    <Modal title="Machines" onClose={onClose} width={480} footer={<><span className="spacer" /><button className="btn btn-primary" onClick={onClose}>Done</button></>}>
+      <div className="stack" style={{ gap: 8 }}>
+        {db.machines.map((m) => (
+          <div key={m.id} className="row" style={{ flexWrap: 'nowrap' }}>
+            <input className="input" value={m.name} onChange={(e) => db.save('machines', { ...m, name: e.target.value })} aria-label="Machine name" style={{ opacity: m.active ? 1 : 0.55 }} />
+            <label className="row small nowrap" style={{ cursor: 'pointer' }}>
+              <input type="checkbox" checked={m.active} onChange={(e) => db.save('machines', { ...m, active: e.target.checked })} /> In use
+            </label>
+          </div>
+        ))}
+        <div className="row" style={{ flexWrap: 'nowrap', marginTop: 8 }}>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="New machine, e.g. 5TH" />
+          <button className="btn" onClick={add}><Plus size={16} /> Add</button>
+        </div>
       </div>
-    </Modal>
-  );
-}
-
-/* ================= Payment from customer ================= */
-export function PaymentForm({ customerId, onClose }: { customerId?: string; onClose: () => void }) {
-  const db = useStore();
-  const [f, setF] = useState({ customerId: customerId ?? '', orderId: '', date: today(), amount: '' as number | '', note: '' });
-  const later = useMemo(() => laterPaymentsByOrder(db), [db]);
-  const bal = f.customerId ? customerAccounts(db).get(f.customerId)?.balance ?? 0 : 0;
-  const openOrders = db.orders.filter((o) => o.customerId === f.customerId && o.status !== 'Cancelled' && orderTotal(o) - o.advance - (later.get(o.id) || 0) > 0);
-  const save = () => {
-    if (!f.customerId) return notify('Please choose the customer', 'error');
-    if (!f.amount) return notify('Please enter the amount', 'error');
-    db.save('payments', { id: uid(), customerId: f.customerId, orderId: f.orderId || undefined, date: f.date, amount: Number(f.amount), note: f.note.trim() || undefined });
-    notify('Payment saved');
-    onClose();
-  };
-  return (
-    <Modal title="Receive payment" onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} />}>
-      <div className="form">
-        <Field label="Customer" wide>
-          <Select value={f.customerId} onChange={(v) => setF({ ...f, customerId: v, orderId: '' })} placeholder="Choose customer…" options={[...db.customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.id, label: c.name }))} />
-        </Field>
-        <Field label="For order (optional)" wide>
-          <Select
-            value={f.orderId}
-            onChange={(v) => setF({ ...f, orderId: v })}
-            placeholder="General payment"
-            options={openOrders.map((o) => ({ value: o.id, label: `Order ${o.orderNo} · Design ${o.designNo} · balance ${money(orderTotal(o) - o.advance - (later.get(o.id) || 0))}` }))}
-          />
-        </Field>
-        <Field label="Date">
-          <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-        </Field>
-        <Field label="Amount (Rs)">
-          <NumInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />
-        </Field>
-        <Field label="Note" wide>
-          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="Cash, bank, cheque…" />
-        </Field>
-        {f.customerId && <Calc items={[['Balance now', money(bal)], ['After this payment', money(bal - (Number(f.amount) || 0))]]} />}
-      </div>
-    </Modal>
-  );
-}
-
-/* ================= Payment to supplier ================= */
-export function SupplierPaymentForm({ supplierId, onClose }: { supplierId?: string; onClose: () => void }) {
-  const db = useStore();
-  const [f, setF] = useState({ supplierId: supplierId ?? '', date: today(), amount: '' as number | '', note: '' });
-  const bal = f.supplierId ? supplierAccounts(db).get(f.supplierId)?.balance ?? 0 : 0;
-  const save = () => {
-    if (!f.supplierId) return notify('Please choose the supplier', 'error');
-    if (!f.amount) return notify('Please enter the amount', 'error');
-    db.save('supplierPayments', { id: uid(), supplierId: f.supplierId, date: f.date, amount: Number(f.amount), note: f.note.trim() || undefined });
-    notify('Payment saved');
-    onClose();
-  };
-  return (
-    <Modal title="Pay supplier" onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} />}>
-      <div className="form">
-        <Field label="Supplier" wide>
-          <Select value={f.supplierId} onChange={(v) => setF({ ...f, supplierId: v })} placeholder="Choose supplier…" options={db.suppliers.map((s) => ({ value: s.id, label: s.name }))} />
-        </Field>
-        <Field label="Date">
-          <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-        </Field>
-        <Field label="Amount (Rs)">
-          <NumInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} />
-        </Field>
-        <Field label="Note" wide>
-          <input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="Cash, bank, cheque…" />
-        </Field>
-        {f.supplierId && <Calc items={[['Balance now', money(bal)], ['After this payment', money(bal - (Number(f.amount) || 0))]]} />}
-      </div>
+      <p className="hint-line">Machines are never deleted — untick “In use” to hide one. Its usage history stays.</p>
     </Modal>
   );
 }

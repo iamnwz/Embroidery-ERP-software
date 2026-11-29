@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { X, Search } from 'lucide-react';
+import { X, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { addMonths, currentMonth, fmtMonth, today } from '../../lib/format';
 
 /* ---------- Page title ---------- */
@@ -95,16 +95,17 @@ export function Sheet<T extends { id: string }>({
 
 /* ---------- Status label ---------- */
 const TONES: Record<string, string> = {
-  Pending: 'gray',
-  Designing: 'violet',
-  'In Production': 'blue',
-  Completed: 'green',
-  Delivered: 'slate',
-  Cancelled: 'red',
-  Paid: 'green',
-  Unpaid: 'red',
   IN: 'green',
-  OUT: 'amber',
+  OUT: 'red',
+  RETURN: 'violet',
+  ADJUST: 'blue',
+  PAYMENT: 'slate',
+  Pending: 'amber',
+  'In Production': 'blue',
+  Completed: 'violet',
+  Delivered: 'green',
+  Cancelled: 'gray',
+  Overdue: 'red',
 };
 export function Badge({ children }: { children: string }) {
   return <span className={`badge badge-${TONES[children] ?? 'gray'}`}>{children}</span>;
@@ -326,6 +327,17 @@ export function Calc({ items }: { items: [string, ReactNode, string?][] }) {
           <strong className={cls}>{v}</strong>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** ‹ November 2026 › */
+export function MonthPick({ month, onChange }: { month: string; onChange: (ym: string) => void }) {
+  return (
+    <div className="month-pick">
+      <button type="button" className="icon-btn" onClick={() => onChange(addMonths(month, -1))} aria-label="Previous month"><ChevronLeft size={18} /></button>
+      <strong>{fmtMonth(month)}</strong>
+      <button type="button" className="icon-btn" onClick={() => onChange(addMonths(month, 1))} aria-label="Next month"><ChevronRight size={18} /></button>
     </div>
   );
 }

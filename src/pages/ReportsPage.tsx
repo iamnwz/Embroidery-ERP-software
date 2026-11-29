@@ -2,273 +2,204 @@ import { useMemo, useState } from 'react';
 import { Printer, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Chips, PageHeader, Sheet } from '../components/ui';
 import { MonthExportButton } from '../components/MonthExport';
+import { ItemPicker } from '../components/ItemPicker';
 import { useStore } from '../store/store';
-import {
-  byId,
-  customerAccounts,
-  laterPaymentsByOrder,
-  lowStock,
-  monthHisab,
-  orderBalance,
-  orderTotal,
-  purchaseAmount,
-  salaryNet,
-  stockForMonth,
-  supplierAccounts,
-} from '../store/selectors';
-import { INVENTORY_CATEGORIES } from '../config';
-import { addDays, addMonths, currentMonth, fmtDate, fmtMonth, fmtShort, num, pctChange, today } from '../lib/format';
+import { byId, companyAccounts, itemLabel, itemTitle, moveAmount, moveDelta, round2, stockByItem, stockLines, valueRate } from '../store/selectors';
+import { addDays, addMonths, currentMonth, fmtDate, fmtMonth, fmtShort, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
 import { useLinkParams } from '../lib/useParams';
 import type { DB } from '../types';
 
-type ReportId = 'hisab' | 'daily' | 'expenses' | 'customers' | 'suppliers' | 'stock' | 'low' | 'moves' | 'production' | 'salaries' | 'orders' | 'purchases';
-/** text | number | money (red when negative) | date | month | percent change */
-type Kind = 'text' | 'num' | 'money' | 'date' | 'month' | 'pct';
+type ReportId = 'stock' | 'statement' | 'category' | 'in' | 'out' | 'item' | 'machines' | 'purchases' | 'payments' | 'balances' | 'rates';
+type Kind = 'text' | 'num' | 'money' | 'date';
 type Cell = string | number | null;
 interface Report {
   title: string;
-  period: 'month' | 'year' | 'now';
+  period: 'month' | 'now' | 'item';
   cols: { label: string; kind?: Kind; total?: boolean }[];
   rows: Cell[][];
   note?: string;
 }
 
-const REPORTS: { id: ReportId; label: string }[] = [
-  { id: 'hisab', label: 'Monthly hisab' },
-  { id: 'daily', label: 'Daily sales' },
-  { id: 'expenses', label: 'Expenses' },
-  { id: 'customers', label: 'Customer balances' },
-  { id: 'suppliers', label: 'Supplier balances' },
+export const REPORTS: { id: ReportId; label: string }[] = [
   { id: 'stock', label: 'Current stock' },
-  { id: 'low', label: 'Low stock' },
-  { id: 'moves', label: 'Stock movement' },
-  { id: 'production', label: 'Production' },
-  { id: 'salaries', label: 'Salaries' },
-  { id: 'orders', label: 'Orders' },
-  { id: 'purchases', label: 'Purchases' },
+  { id: 'statement', label: 'Monthly stock statement' },
+  { id: 'category', label: 'Category-wise stock' },
+  { id: 'in', label: 'Stock IN history' },
+  { id: 'out', label: 'Stock OUT history' },
+  { id: 'item', label: 'Item movement' },
+  { id: 'machines', label: 'Machine consumption' },
+  { id: 'purchases', label: 'Company purchases' },
+  { id: 'payments', label: 'Company payments' },
+  { id: 'balances', label: 'Company balances' },
+  { id: 'rates', label: 'Rate history' },
 ];
 
-function build(id: ReportId, db: DB, month: string): Report {
-  const inMonth = (d: string) => d.slice(0, 7) === month;
-  const custs = byId(db.customers);
+function build(id: ReportId, db: DB, month: string, itemId: string): Report {
+  const cats = byId(db.categories);
   const items = byId(db.items);
-  const itemName = (itemId: string) => {
-    const it = items.get(itemId);
-    return it ? `${it.name} ${it.type}` : '';
+  const companies = byId(db.companies);
+  const machines = byId(db.machines);
+  const inMonth = (d: string) => d.slice(0, 7) === month;
+  const end = addDays(`${addMonths(month, 1)}-01`, -1);
+  const catName = (iid: string) => cats.get(items.get(iid)?.categoryId ?? '')?.name ?? '';
+  const title = (iid: string) => {
+    const it = items.get(iid);
+    return it ? `${it.group ? `${it.group} · ` : ''}${itemTitle(it, cats.get(it.categoryId))}` : '?';
   };
+  const sortedItems = [...db.items].sort((a, b) => (cats.get(a.categoryId)?.sort ?? 99) - (cats.get(b.categoryId)?.sort ?? 99) || title(a.id).localeCompare(title(b.id), undefined, { numeric: true }));
+
   switch (id) {
-    case 'hisab': {
-      // 12 months ending with the chosen month
-      const months = Array.from({ length: 12 }, (_, i) => addMonths(month, i - 11));
-      const hs = months.map((m) => monthHisab(db, m));
-      return {
-        title: 'Monthly hisab (last 12 months)',
-        period: 'year',
-        cols: [
-          { label: 'Month', kind: 'month' },
-          { label: 'Orders', kind: 'num', total: true },
-          { label: 'Sales', kind: 'money', total: true },
-          { label: 'Sales vs last month', kind: 'pct' },
-          { label: 'Received', kind: 'money', total: true },
-          { label: 'Purchases', kind: 'money', total: true },
-          { label: 'Salaries', kind: 'money', total: true },
-          { label: 'Expenses', kind: 'money', total: true },
-          { label: 'Total spending', kind: 'money', total: true },
-          { label: 'Profit / Loss', kind: 'money', total: true },
-        ],
-        rows: months
-          .map((m, i) => {
-            const h = hs[i];
-            const prev = i > 0 ? hs[i - 1].sales : monthHisab(db, addMonths(m, -1)).sales;
-            return [m, h.orders, h.sales, pctChange(h.sales, prev), h.received, h.purchases, h.salaries, h.expenses, h.spending, h.profit] as Cell[];
-          })
-          .filter((r) => (r[1] as number) || (r[8] as number) || (r[4] as number))
-          .reverse(),
-        note: 'Sales = orders booked in the month. Spending = purchases + salaries (from the salary sheet) + expenses. Profit = Sales − Spending.',
-      };
-    }
-    case 'daily': {
-      const start = `${month}-01`;
-      const end = month === currentMonth() ? today() : addDays(`${addMonths(month, 1)}-01`, -1);
-      const rows: Cell[][] = [];
-      for (let d = start; d <= end; d = addDays(d, 1)) {
-        const orders = db.orders.filter((o) => o.date === d && o.status !== 'Cancelled');
-        const sales = orders.reduce((s, o) => s + orderTotal(o), 0);
-        const received = orders.reduce((s, o) => s + (o.advance || 0), 0) + db.payments.filter((p) => p.date === d).reduce((s, p) => s + p.amount, 0);
-        const spent = db.purchases.filter((p) => p.date === d).reduce((s, p) => s + purchaseAmount(p), 0) + db.expenses.filter((e) => e.date === d).reduce((s, e) => s + e.amount, 0);
-        const pcs = db.production.filter((p) => p.date === d).reduce((s, p) => s + p.quantity, 0);
-        if (orders.length || received || spent || pcs) rows.push([d, orders.length, sales, received, spent, pcs]);
-      }
-      return {
-        title: 'Daily sales',
-        period: 'month',
-        cols: [{ label: 'Date', kind: 'date' }, { label: 'Orders', kind: 'num', total: true }, { label: 'Sales', kind: 'money', total: true }, { label: 'Money received', kind: 'money', total: true }, { label: 'Spent (purchases + expenses)', kind: 'money', total: true }, { label: 'Production (pcs)', kind: 'num', total: true }],
-        rows: rows.reverse(),
-        note: 'Only days with some activity are shown. Salaries are not daily, so they are not included here.',
-      };
-    }
-    case 'expenses':
-      return {
-        title: 'Expenses',
-        period: 'month',
-        cols: [{ label: 'Date', kind: 'date' }, { label: 'Expense' }, { label: 'Category' }, { label: 'Amount', kind: 'money', total: true }, { label: 'Notes' }],
-        rows: db.expenses
-          .filter((e) => inMonth(e.date))
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .map((e) => [e.date, e.title, e.category, e.amount, e.notes ?? '']),
-      };
-    case 'customers': {
-      const acc = customerAccounts(db);
-      return {
-        title: 'Customer balances',
-        period: 'now',
-        cols: [{ label: 'Customer' }, { label: 'Phone' }, { label: 'City' }, { label: 'Total billed', kind: 'money', total: true }, { label: 'Received', kind: 'money', total: true }, { label: 'Balance', kind: 'money', total: true }],
-        rows: db.customers.map((c) => [c.name, c.phone ?? '', c.city ?? '', acc.get(c.id)!.total, acc.get(c.id)!.paid, acc.get(c.id)!.balance] as Cell[]).sort((a, b) => (b[5] as number) - (a[5] as number)),
-      };
-    }
-    case 'suppliers': {
-      const acc = supplierAccounts(db);
-      return {
-        title: 'Supplier balances',
-        period: 'now',
-        cols: [{ label: 'Supplier' }, { label: 'Phone' }, { label: 'City' }, { label: 'Amount', kind: 'money', total: true }, { label: 'Paid', kind: 'money', total: true }, { label: 'Remaining', kind: 'money', total: true }],
-        rows: db.suppliers.map((s) => [s.name, s.phone ?? '', s.city ?? '', acc.get(s.id)!.total, acc.get(s.id)!.paid, acc.get(s.id)!.balance] as Cell[]).sort((a, b) => (b[5] as number) - (a[5] as number)),
-      };
-    }
     case 'stock': {
-      const lines = stockForMonth(db, month);
-      const cats = [...new Set([...INVENTORY_CATEGORIES, ...db.items.map((i) => i.category)])];
-      const next = `${addMonths(month, 1)}-01`;
+      const st = stockByItem(db);
       return {
-        title: 'Stock statement',
-        period: 'month',
-        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Type' }, { label: 'Code' }, { label: 'Opening', kind: 'num' }, { label: 'IN', kind: 'num' }, { label: 'OUT', kind: 'num' }, { label: 'Closing', kind: 'num' }, { label: 'Rate', kind: 'num' }, { label: 'Amount', kind: 'money', total: true }],
-        rows: [...db.items]
-          .sort((a, b) => cats.indexOf(a.category) - cats.indexOf(b.category) || a.name.localeCompare(b.name))
-          .map((i) => {
-            const l = lines.get(i.id)!;
-            // closing at the end of the chosen month (ignores entries dated later)
-            const after = db.stock.filter((s) => s.itemId === i.id && s.date >= next).reduce((a, s) => a + (s.type === 'IN' ? s.qty : -s.qty), 0);
-            const closing = l.balance - after;
-            return [i.category, i.name, i.type, i.code, l.opening, l.in, l.out, closing, i.rate, closing * i.rate];
-          }),
-        note: 'Opening + IN − OUT = Closing.',
+        title: 'Current stock',
+        period: 'now',
+        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, { label: 'In stock', kind: 'num' }, { label: 'Low stock at', kind: 'num' }, { label: 'Rate', kind: 'num' }, { label: 'Rate basis' }, { label: 'Value', kind: 'money', total: true }],
+        rows: sortedItems.filter((i) => i.active).map((i) => {
+          const v = valueRate(db, i);
+          return [catName(i.id), title(i.id), i.unit ?? '', st.get(i.id) ?? 0, i.minQty ?? null, v.rate, v.basis, round2((st.get(i.id) ?? 0) * v.rate)];
+        }),
+        note: 'Value is an estimate: balance × latest purchase rate (or rate-list / opening rate when the item was never bought).',
       };
     }
-    case 'low':
+    case 'statement': {
+      const start = stockLines(db, addDays(`${month}-01`, -1));
+      const close = stockLines(db, end);
       return {
-        title: 'Low stock',
+        title: 'Monthly stock statement',
+        period: 'month',
+        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, { label: 'Opening', kind: 'num' }, { label: 'IN', kind: 'num' }, { label: 'OUT', kind: 'num' }, { label: 'Returned', kind: 'num' }, { label: 'Adjusted', kind: 'num' }, { label: 'Closing', kind: 'num' }],
+        rows: sortedItems.map((i) => {
+          const a = start.get(i.id)!, b = close.get(i.id)!;
+          return [catName(i.id), title(i.id), i.unit ?? '', a.balance, round2(b.in - a.in), round2(b.out - a.out), round2(b.returned - a.returned), round2(b.adjust - a.adjust), b.balance];
+        }),
+        note: 'Opening (1st of month) + IN − OUT − Returned ± Adjusted = Closing (end of month).',
+      };
+    }
+    case 'category': {
+      const st = stockByItem(db);
+      return {
+        title: 'Category-wise stock',
         period: 'now',
-        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Type' }, { label: 'Code' }, { label: 'Balance', kind: 'num' }, { label: 'Alert at', kind: 'num' }, { label: 'Short by', kind: 'num' }, { label: 'Rate', kind: 'num' }],
-        rows: lowStock(db).map(({ item, qty }) => [item.category, item.name, item.type, item.code, qty, item.minQty ?? 0, Math.max(0, (item.minQty ?? 0) - qty), item.rate]),
-        note: 'Items at or below their “low stock alert” level. Set the level on each item (Inventory → click item → Edit item).',
-      };
-    case 'moves':
-      return {
-        title: 'Stock movement (IN / OUT)',
-        period: 'month',
-        cols: [{ label: 'Date', kind: 'date' }, { label: 'Category' }, { label: 'Item' }, { label: 'Code' }, { label: 'IN', kind: 'num', total: true }, { label: 'OUT', kind: 'num', total: true }, { label: 'Detail' }],
-        rows: db.stock
-          .filter((s) => inMonth(s.date))
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .map((s) => [s.date, items.get(s.itemId)?.category ?? '', itemName(s.itemId), items.get(s.itemId)?.code ?? '', s.type === 'IN' ? s.qty : null, s.type === 'OUT' ? s.qty : null, s.note ?? '']),
-      };
-    case 'production': {
-      // one row per day, one column per machine (like a production register)
-      const list = db.production.filter((p) => inMonth(p.date));
-      const days = [...new Set(list.map((p) => p.date))].sort();
-      return {
-        title: 'Production (day by day)',
-        period: 'month',
-        cols: [{ label: 'Date', kind: 'date' }, ...db.machines.map((m) => ({ label: m.name, kind: 'num' as Kind, total: true })), { label: 'Total', kind: 'num', total: true }],
-        rows: days.map((d) => {
-          const day = list.filter((p) => p.date === d);
-          return [d, ...db.machines.map((m) => day.filter((p) => p.machineId === m.id).reduce((s, p) => s + p.quantity, 0) || null), day.reduce((s, p) => s + p.quantity, 0)];
+        cols: [{ label: 'Category' }, { label: 'Items', kind: 'num', total: true }, { label: 'Low stock items', kind: 'num', total: true }, { label: 'Value (estimate)', kind: 'money', total: true }],
+        rows: [...db.categories].sort((a, b) => a.sort - b.sort).map((c) => {
+          const list = db.items.filter((i) => i.active && i.categoryId === c.id);
+          return [c.name, list.length, list.filter((i) => i.minQty && (st.get(i.id) ?? 0) <= i.minQty).length, round2(list.reduce((s, i) => s + (st.get(i.id) ?? 0) * valueRate(db, i).rate, 0))];
         }),
       };
     }
-    case 'salaries': {
-      const emp = byId(db.employees);
+    case 'in':
       return {
-        title: 'Salaries / payable',
+        title: 'Stock IN history',
         period: 'month',
-        cols: [{ label: 'Employee' }, { label: 'Designation' }, { label: 'Monthly salary', kind: 'money', total: true }, { label: 'Bonus', kind: 'money', total: true }, { label: 'Advance', kind: 'money', total: true }, { label: 'Deduction', kind: 'money', total: true }, { label: 'Payable', kind: 'money', total: true }, { label: 'Paid' }],
-        rows: db.salaries
-          .filter((s) => s.month === month)
-          .map((s) => [emp.get(s.employeeId)?.name ?? '', emp.get(s.employeeId)?.designation ?? '', s.salary, s.bonus, s.advance, s.deduction, salaryNet(s), s.paid ? 'Paid' : 'Unpaid']),
-        note: 'If this is empty, make the salary sheet first (Employees / Salaries → Salaries).',
+        cols: [{ label: 'Date', kind: 'date' }, { label: 'Type' }, { label: 'Bill' }, { label: 'Company' }, { label: 'Category' }, { label: 'Item' }, { label: 'Qty', kind: 'num' }, { label: 'Rate', kind: 'num' }, { label: 'Amount', kind: 'money', total: true }],
+        rows: db.moves
+          .filter((m) => (m.kind === 'IN' || m.kind === 'RETURN') && inMonth(m.date))
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((m) => [m.date, m.kind, m.billNo ?? '', companies.get(m.companyId ?? '')?.name ?? '', catName(m.itemId), title(m.itemId), m.kind === 'IN' ? m.qty : -m.qty, m.rate ?? null, m.kind === 'IN' ? moveAmount(m) : -moveAmount(m)]),
+      };
+    case 'out':
+      return {
+        title: 'Stock OUT history',
+        period: 'month',
+        cols: [{ label: 'Date', kind: 'date' }, { label: 'Machine' }, { label: 'Category' }, { label: 'Item' }, { label: 'Qty', kind: 'num' }, { label: 'Unit' }, { label: 'Notes' }],
+        rows: db.moves
+          .filter((m) => m.kind === 'OUT' && inMonth(m.date))
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((m) => [m.date, machines.get(m.machineId ?? '')?.name ?? '', catName(m.itemId), title(m.itemId), m.qty, items.get(m.itemId)?.unit ?? '', m.note ?? '']),
+      };
+    case 'item': {
+      const it = items.get(itemId);
+      if (!it) return { title: 'Item movement', period: 'item', cols: [{ label: 'Choose an item above' }], rows: [] };
+      let bal = it.openingQty || 0;
+      const rows: Cell[][] = [['', 'OPENING', '', '', it.openingQty || 0, null, bal, it.openingRate ?? null, '']];
+      for (const m of db.moves.filter((x) => x.itemId === itemId).sort((a, b) => a.date.localeCompare(b.date))) {
+        const d = moveDelta(m);
+        bal = round2(bal + d);
+        rows.push([m.date, m.kind, m.kind === 'OUT' ? machines.get(m.machineId ?? '')?.name ?? '' : companies.get(m.companyId ?? '')?.name ?? '', m.billNo ?? '', d > 0 ? d : null, d < 0 ? -d : null, bal, m.rate ?? null, m.note ?? '']);
+      }
+      return {
+        title: `Item movement — ${itemLabel(it, cats)}`,
+        period: 'item',
+        cols: [{ label: 'Date', kind: 'date' }, { label: 'Type' }, { label: 'Company / machine' }, { label: 'Bill' }, { label: 'IN', kind: 'num', total: true }, { label: 'OUT', kind: 'num', total: true }, { label: 'Balance', kind: 'num' }, { label: 'Rate', kind: 'num' }, { label: 'Notes' }],
+        rows,
       };
     }
-    case 'orders': {
-      const later = laterPaymentsByOrder(db);
+    case 'machines': {
+      const outs = db.moves.filter((m) => m.kind === 'OUT' && inMonth(m.date));
+      const ms = db.machines.filter((m) => m.active || outs.some((o) => o.machineId === m.id));
+      const ids = [...new Set(outs.map((o) => o.itemId))].sort((a, b) => catName(a).localeCompare(catName(b)) || title(a).localeCompare(title(b), undefined, { numeric: true }));
       return {
-        title: 'Orders',
+        title: 'Machine-wise consumption',
         period: 'month',
-        cols: [{ label: 'Order No.' }, { label: 'Date', kind: 'date' }, { label: 'Customer' }, { label: 'Design' }, { label: 'Garment' }, { label: 'Qty', kind: 'num', total: true }, { label: 'Total', kind: 'money', total: true }, { label: 'Advance', kind: 'money', total: true }, { label: 'Paid later', kind: 'money', total: true }, { label: 'Balance', kind: 'money', total: true }, { label: 'Status' }],
-        rows: db.orders
-          .filter((o) => inMonth(o.date))
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .map((o) => {
-            const c = o.status === 'Cancelled';
-            return [o.orderNo, o.date, custs.get(o.customerId)?.name ?? '', o.designNo, o.garment ?? '', o.quantity, c ? 0 : orderTotal(o), c ? 0 : o.advance, c ? 0 : later.get(o.id) || 0, orderBalance(o, later), o.status];
+        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, ...ms.map((m) => ({ label: m.name, kind: 'num' as Kind })), { label: 'Total', kind: 'num' }],
+        rows: ids.map((iid) => {
+          const per = ms.map((m) => round2(outs.filter((o) => o.itemId === iid && o.machineId === m.id).reduce((s, o) => s + o.qty, 0)));
+          return [catName(iid), title(iid), items.get(iid)?.unit ?? '', ...per.map((v) => v || null), round2(per.reduce((s, v) => s + v, 0))];
+        }),
+        note: 'Quantities are in each item’s own unit, so they are totalled per item only.',
+      };
+    }
+    case 'purchases':
+      return {
+        title: 'Company-wise purchases',
+        period: 'month',
+        cols: [{ label: 'Company' }, { label: 'Date', kind: 'date' }, { label: 'Bill' }, { label: 'Item' }, { label: 'Qty', kind: 'num' }, { label: 'Rate', kind: 'num' }, { label: 'Credit', kind: 'money', total: true }, { label: 'Debit (returns)', kind: 'money', total: true }],
+        rows: db.moves
+          .filter((m) => (m.kind === 'IN' || m.kind === 'RETURN') && inMonth(m.date))
+          .sort((a, b) => (companies.get(a.companyId ?? '')?.name ?? '').localeCompare(companies.get(b.companyId ?? '')?.name ?? '') || a.date.localeCompare(b.date))
+          .map((m) => [companies.get(m.companyId ?? '')?.name ?? '', m.date, m.billNo ?? '', `${catName(m.itemId)} · ${title(m.itemId)}`, m.qty, m.rate ?? null, m.kind === 'IN' ? moveAmount(m) : null, m.kind === 'RETURN' ? moveAmount(m) : null]),
+      };
+    case 'payments':
+      return {
+        title: 'Company-wise payments',
+        period: 'month',
+        cols: [{ label: 'Company' }, { label: 'Date', kind: 'date' }, { label: 'Type' }, { label: 'Method' }, { label: 'Reference' }, { label: 'Notes' }, { label: 'Debit', kind: 'money', total: true }, { label: 'Credit', kind: 'money', total: true }],
+        rows: db.entries
+          .filter((e) => inMonth(e.date))
+          .sort((a, b) => (companies.get(a.companyId)?.name ?? '').localeCompare(companies.get(b.companyId)?.name ?? '') || a.date.localeCompare(b.date))
+          .map((e) => [companies.get(e.companyId)?.name ?? '', e.date, e.kind === 'PAYMENT' ? 'Payment' : 'Adjustment', e.method ?? '', e.reference ?? '', e.note ?? '', e.side === 'DEBIT' ? e.amount : null, e.side === 'CREDIT' ? e.amount : null]),
+      };
+    case 'balances': {
+      const acc = companyAccounts(db);
+      return {
+        title: 'Company outstanding balances',
+        period: 'now',
+        cols: [{ label: 'Company' }, { label: 'Opening', kind: 'money', total: true }, { label: 'Purchases (credit)', kind: 'money', total: true }, { label: 'Payments (debit)', kind: 'money', total: true }, { label: 'Returns / other debit', kind: 'money', total: true }, { label: 'Payable', kind: 'money', total: true }],
+        rows: [...db.companies]
+          .sort((a, b) => (acc.get(b.id)?.balance ?? 0) - (acc.get(a.id)?.balance ?? 0))
+          .map((c) => {
+            const a = acc.get(c.id)!;
+            return [c.name, a.opening, round2(a.purchases + a.adjustCredit), a.payments, round2(a.returns + a.adjustDebit), a.balance];
           }),
+        note: 'Payable = Opening + Purchases − Payments − Returns/other debit.',
       };
     }
-    case 'purchases': {
-      const sups = byId(db.suppliers);
+    case 'rates':
       return {
-        title: 'Purchases',
-        period: 'month',
-        cols: [{ label: 'Date', kind: 'date' }, { label: 'Supplier' }, { label: 'Item' }, { label: 'Qty', kind: 'num' }, { label: 'Rate', kind: 'num' }, { label: 'Amount', kind: 'money', total: true }, { label: 'Paid', kind: 'money', total: true }, { label: 'Remaining', kind: 'money', total: true }],
-        rows: db.purchases
-          .filter((p) => inMonth(p.date))
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .map((p) => [p.date, sups.get(p.supplierId)?.name ?? '', `${itemName(p.itemId)} (${items.get(p.itemId)?.code ?? ''})`, p.qty, p.rate, purchaseAmount(p), p.paid, purchaseAmount(p) - p.paid]),
+        title: 'Rate history',
+        period: 'now',
+        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Company' }, { label: 'GAZ' }, { label: 'Effective date', kind: 'date' }, { label: 'Rate', kind: 'num' }, { label: 'Notes' }],
+        rows: [...db.rates]
+          .sort((a, b) => catName(a.itemId).localeCompare(catName(b.itemId)) || title(a.itemId).localeCompare(title(b.itemId), undefined, { numeric: true }) || (companies.get(a.companyId ?? '')?.name ?? '').localeCompare(companies.get(b.companyId ?? '')?.name ?? '') || a.effectiveDate.localeCompare(b.effectiveDate))
+          .map((r) => [catName(r.itemId), title(r.itemId), companies.get(r.companyId ?? '')?.name ?? 'Any', r.gaz ?? '', r.effectiveDate, r.rate, r.note ?? '']),
       };
-    }
   }
 }
 
 export default function ReportsPage() {
   const db = useStore();
-  const [id, setId] = useState<ReportId>('hisab');
+  const [id, setId] = useState<ReportId>('stock');
   const [month, setMonth] = useState(currentMonth());
-  useLinkParams(['r'], (p) => {
-    const r = p.get('r') as ReportId;
-    if (REPORTS.some((x) => x.id === r)) setId(r);
-  });
-  const r = useMemo(() => build(id, db, month), [id, db, month]);
+  const [itemId, setItemId] = useState('');
+  useLinkParams(['r'], (p) => REPORTS.some((x) => x.id === p.get('r')) && setId(p.get('r') as ReportId));
+  const r = useMemo(() => build(id, db, month, itemId), [id, db, month, itemId]);
+  const stock = useMemo(() => stockByItem(db), [db]);
 
-  const show = (v: Cell, k?: Kind) => {
-    if (v === null || v === '') return k === 'pct' ? <span className="muted">—</span> : '';
-    switch (k) {
-      case 'num':
-        return num(v as number, 2);
-      case 'money':
-        return <span className={(v as number) < 0 ? 'text-danger' : ''}>{num(v as number)}</span>;
-      case 'date':
-        return <span className="nowrap">{fmtShort(String(v))}</span>;
-      case 'month':
-        return <span className="nowrap strong">{fmtMonth(String(v))}</span>;
-      case 'pct': {
-        const n = Math.round(v as number);
-        if (n === 0) return <span className="muted">same</span>;
-        return <span className={n > 0 ? 'up-good' : 'up-bad'}>{n > 0 ? '▲' : '▼'} {Math.abs(n)}%</span>;
-      }
-      default:
-        return v;
-    }
-  };
+  const show = (v: Cell, k?: Kind) => (v === null || v === '' ? '' : k === 'num' || k === 'money' ? <span className={(v as number) < 0 ? 'text-danger' : ''}>{num(v as number, k === 'money' ? 0 : 2)}</span> : k === 'date' ? <span className="nowrap">{fmtShort(String(v))}</span> : v);
   const rows = r.rows.map((cells, i) => ({ id: String(i), cells }));
-  const periodText = r.period === 'month' ? fmtMonth(month) : r.period === 'year' ? `up to ${fmtMonth(month)}` : `as of ${fmtDate(today())}`;
-
-  const exportCSV = () =>
-    downloadCSV(
-      `${id}-${r.period === 'now' ? today() : month}.csv`,
-      r.cols.map((c) => c.label),
-      r.rows.map((row) => row.map((v, j) => (v === null ? '' : r.cols[j].kind === 'pct' ? `${Math.round(v as number)}%` : r.cols[j].kind === 'month' ? fmtMonth(String(v)) : v))),
-    );
+  const periodText = r.period === 'month' ? fmtMonth(month) : r.period === 'now' ? `as of ${fmtDate(today())}` : 'all dates';
 
   return (
     <>
@@ -277,7 +208,7 @@ export default function ReportsPage() {
         actions={
           <>
             <button className="btn" onClick={() => window.print()}><Printer size={16} /> Print</button>
-            <button className="btn" onClick={exportCSV} title="Save only the report shown below (CSV, opens in Excel)"><Download size={16} /> This report</button>
+            <button className="btn" onClick={() => downloadCSV(`${id}-${r.period === 'month' ? month : today()}.csv`, r.cols.map((c) => c.label), r.rows.map((row) => row.map((v) => v ?? '')))}><Download size={16} /> This report</button>
             <MonthExportButton primary label="Month-end Excel (all tabs)" />
           </>
         }
@@ -286,14 +217,18 @@ export default function ReportsPage() {
         <Chips options={REPORTS} value={id} onChange={setId} />
       </div>
       <div className="toolbar">
-        {r.period !== 'now' ? (
+        {r.period === 'month' && (
           <div className="row" style={{ flexWrap: 'nowrap' }}>
             <button className="icon-btn" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month"><ChevronLeft size={18} /></button>
             <strong style={{ minWidth: 130, textAlign: 'center' }}>{fmtMonth(month)}</strong>
             <button className="icon-btn" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month"><ChevronRight size={18} /></button>
           </div>
-        ) : (
-          <strong>As of {fmtDate(today())}</strong>
+        )}
+        {r.period === 'now' && <strong>As of {fmtDate(today())}</strong>}
+        {r.period === 'item' && (
+          <div style={{ width: 520, maxWidth: '100%' }} className="no-print">
+            <ItemPicker items={db.items} categories={db.categories} stock={stock} value={itemId} onChange={setItemId} />
+          </div>
         )}
       </div>
       <h2 className="section-title" style={{ fontSize: 16 }}>
@@ -302,12 +237,12 @@ export default function ReportsPage() {
       <Sheet
         cols={r.cols.map((c, j) => ({
           label: c.label,
-          num: c.kind === 'num' || c.kind === 'money' || c.kind === 'pct',
+          num: c.kind === 'num' || c.kind === 'money',
           cell: (row: { cells: Cell[] }) => show(row.cells[j], c.kind),
-          total: c.total ? (l: { cells: Cell[] }[]) => show(l.reduce((s, x) => s + (Number(x.cells[j]) || 0), 0), c.kind) : undefined,
+          total: c.total ? (l: { cells: Cell[] }[]) => show(round2(l.reduce((s, x) => s + (Number(x.cells[j]) || 0), 0)), c.kind) : undefined,
         }))}
         rows={rows}
-        empty="Nothing to show for this period"
+        empty={r.period === 'item' && !itemId ? 'Choose an item to see its movements' : 'Nothing to show'}
       />
       {r.note && <p className="hint-line">{r.note}</p>}
     </>

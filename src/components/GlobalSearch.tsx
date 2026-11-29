@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SearchBox } from './ui';
 import { useStore } from '../store/store';
-import { byId, customerAccounts, isLow, orderTotal, stockByItem, supplierAccounts } from '../store/selectors';
+import { byId, companyAccounts, customerAccounts, isLow, isOpenOrder, itemSearchText, itemTitle, moveAmount, producedByOrder, stockByItem } from '../store/selectors';
 import { fmtShort, matches, money, num } from '../lib/format';
 
 interface Hit {
@@ -13,7 +13,7 @@ interface Hit {
   danger?: boolean;
 }
 
-/** One box that searches everything: orders, designs, customers, stock, suppliers, employees, expenses, production. */
+/** One box that finds items (name, code, size, type), companies, bill numbers, orders, customers, employees, expenses and machines. */
 export function GlobalSearch() {
   const db = useStore();
   const nav = useNavigate();
@@ -21,13 +21,11 @@ export function GlobalSearch() {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
 
-  // close the results when clicking anywhere else
   useEffect(() => {
     const h = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, []);
-
   // Ctrl+K or "/" jumps to the search box
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -43,71 +41,74 @@ export function GlobalSearch() {
 
   const groups = useMemo(() => {
     if (!q.trim()) return [];
-    const custs = byId(db.customers);
-    const machines = byId(db.machines);
-    const emp = byId(db.employees);
+    const cats = byId(db.categories);
+    const companies = byId(db.companies);
     const stock = stockByItem(db);
-    const cAcc = customerAccounts(db);
-    const sAcc = supplierAccounts(db);
-    const take = (l: Hit[]) => l.slice(0, 6);
-    // only look inside phone numbers when a real part of a number is typed (4+ digits)
-    const ph = (phone?: string) => (q.replace(/\D/g, '').length >= 4 ? phone?.replace(/\D/g, '') : undefined);
+    const acc = companyAccounts(db);
 
-    const orders = take(
-      db.orders
-        .filter((o) => matches(q, 'order', o.orderNo, 'design', o.designNo, o.garment, custs.get(o.customerId)?.name, o.notes, o.status))
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .map((o) => ({ key: o.id, title: `Order ${o.orderNo} · Design ${o.designNo}${o.garment ? ` · ${o.garment}` : ''} — ${custs.get(o.customerId)?.name ?? ''}`, right: `${o.status} · ${money(orderTotal(o))}`, to: `/orders?open=${o.id}` })),
-    );
-    const items = take(
-      db.items
-        .filter((i) => matches(q, i.category, i.name, i.type, i.code))
-        .map((i) => {
-          const s = stock.get(i.id) || 0;
-          return { key: i.id, title: `${i.category} · ${i.name} ${i.type} — ${i.code}`, right: `In stock: ${num(s, 2)}${isLow(i, s) ? ' (low)' : ''}`, to: `/inventory?item=${i.id}`, danger: isLow(i, s) };
-        }),
-    );
-    const customers = take(
-      db.customers
-        .filter((c) => matches(q, c.name, ph(c.phone), c.city))
-        .map((c) => ({ key: c.id, title: `${c.name}${c.city ? ` — ${c.city}` : ''}`, right: `Balance ${money(cAcc.get(c.id)?.balance ?? 0)}`, to: `/customers?open=${c.id}` })),
-    );
-    const suppliers = take(
-      db.suppliers
-        .filter((s) => matches(q, s.name, ph(s.phone), s.city))
-        .map((s) => ({ key: s.id, title: `${s.name}${s.city ? ` — ${s.city}` : ''}`, right: `Remaining ${money(sAcc.get(s.id)?.balance ?? 0)}`, to: `/purchases?supplier=${s.id}` })),
-    );
-    const employees = take(
-      db.employees
-        .filter((e) => matches(q, e.name, e.designation, ph(e.phone)))
-        .map((e) => ({ key: e.id, title: e.name, right: `${e.designation} · ${money(e.salary)}`, to: `/employees?open=${e.id}` })),
-    );
-    const expenses = take(
-      db.expenses
-        .filter((e) => matches(q, e.title, e.category, e.notes))
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .map((e) => ({ key: e.id, title: `${e.title} (${e.category})`, right: `${fmtShort(e.date)} · ${money(e.amount)}`, to: `/expenses?open=${e.id}` })),
-    );
-    // Production: one line per design
-    const prodMap = new Map<string, { n: number; qty: number }>();
-    for (const p of db.production) {
-      if (!matches(q, 'design', p.designNo, machines.get(p.machineId)?.name, p.operatorId ? emp.get(p.operatorId)?.name : '')) continue;
-      const x = prodMap.get(p.designNo) ?? { n: 0, qty: 0 };
-      x.n++;
-      x.qty += p.quantity;
-      prodMap.set(p.designNo, x);
+    const items: Hit[] = db.items
+      .filter((i) => matches(q, itemSearchText(i, cats), companies.get(i.companyId ?? '')?.name))
+      .sort((a, b) => Number(b.active) - Number(a.active))
+      .slice(0, 8)
+      .map((i) => {
+        const s = stock.get(i.id) || 0;
+        return { key: i.id, title: `${cats.get(i.categoryId)?.name ?? ''} — ${i.group ? `${i.group} · ` : ''}${itemTitle(i, cats.get(i.categoryId))}${i.active ? '' : ' (not in use)'}`, right: `In stock: ${num(s, 2)}${i.unit ? ` ${i.unit}` : ''}${isLow(i, s) ? ' · LOW' : ''}`, to: `/inventory?item=${i.id}`, danger: isLow(i, s) };
+      });
+    const comps: Hit[] = db.companies
+      .filter((c) => matches(q, c.name, c.city, c.phone))
+      .slice(0, 6)
+      .map((c) => ({ key: c.id, title: c.name, right: `Payable ${money(acc.get(c.id)?.balance ?? 0)}`, to: `/companies?open=${c.id}` }));
+    // bills: Stock IN lines with the same bill number + company
+    const billMap = new Map<string, { bill: string; companyId?: string; date: string; lines: number; amount: number }>();
+    for (const m of db.moves) {
+      if (!m.billNo || (m.kind !== 'IN' && m.kind !== 'RETURN')) continue;
+      if (!matches(q, 'bill', m.billNo, companies.get(m.companyId ?? '')?.name)) continue;
+      const k = `${m.billNo}|${m.companyId}`;
+      const b = billMap.get(k) ?? { bill: m.billNo, companyId: m.companyId, date: m.date, lines: 0, amount: 0 };
+      b.lines++;
+      b.amount += m.kind === 'IN' ? moveAmount(m) : -moveAmount(m);
+      billMap.set(k, b);
     }
-    const production = take([...prodMap].map(([d, x]) => ({ key: d, title: `Design ${d} — ${x.n} production entries`, right: `${num(x.qty)} pcs made`, to: `/production?q=${encodeURIComponent(d)}&period=all` })));
+    const bills: Hit[] = [...billMap.values()]
+      .filter(() => /\d/.test(q) || /bill/i.test(q))
+      .slice(0, 6)
+      .map((b) => ({ key: `${b.bill}|${b.companyId}`, title: `Bill ${b.bill} — ${companies.get(b.companyId ?? '')?.name ?? ''} · ${fmtShort(b.date)}`, right: `${b.lines} item${b.lines > 1 ? 's' : ''} · ${money(b.amount)}`, to: `/stock?view=in&q=${encodeURIComponent(b.bill)}` }));
+    const custs = byId(db.customers);
+    const cacc = customerAccounts(db);
+    const produced = producedByOrder(db);
+    const orders: Hit[] = db.orders
+      .filter((o) => matches(q, 'order', o.orderNo, o.design, o.garment, custs.get(o.customerId)?.name, o.status))
+      .sort((a, b) => Number(isOpenOrder(b)) - Number(isOpenOrder(a)) || b.date.localeCompare(a.date))
+      .slice(0, 6)
+      .map((o) => ({ key: o.id, title: `${o.orderNo} — ${custs.get(o.customerId)?.name ?? ''} · ${o.design}${o.garment ? ` (${o.garment})` : ''}`, right: `${o.status} · ${num(produced.get(o.id) || 0)}/${num(o.qty)} pcs`, to: `/orders?open=${o.id}` }));
+    const customerHits: Hit[] = db.customers
+      .filter((c) => matches(q, c.name, c.city, c.phone))
+      .slice(0, 6)
+      .map((c) => ({ key: c.id, title: c.name, right: `To receive ${money(cacc.get(c.id)?.balance ?? 0)}`, to: `/customers?open=${c.id}` }));
+    const employeeHits: Hit[] = db.employees
+      .filter((e) => matches(q, e.name, e.role, e.phone))
+      .slice(0, 6)
+      .map((e) => ({ key: e.id, title: e.name, right: `${e.role ?? 'Employee'}${e.active ? '' : ' (left)'}`, to: `/employees?open=${e.id}` }));
+    const expenseHits: Hit[] = db.expenses
+      .filter((e) => matches(q, 'expense', e.category, e.description, e.note))
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 6)
+      .map((e) => ({ key: e.id, title: `${e.category}${e.description ? ` — ${e.description}` : ''} · ${fmtShort(e.date)}`, right: money(e.amount), to: `/expenses?open=${e.id}` }));
+    const machines: Hit[] = db.machines
+      .filter((m) => matches(q, 'machine', m.name))
+      .slice(0, 4)
+      .map((m) => ({ key: m.id, title: `Machine ${m.name}${m.active ? '' : ' (not in use)'}`, right: 'Machine expenses', to: `/expenses?machine=${m.id}` }));
 
-    return [
-      ['Orders & designs', orders],
+    return ([
       ['Stock items', items],
-      ['Customers', customers],
-      ['Production', production],
-      ['Suppliers', suppliers],
-      ['Employees', employees],
-      ['Expenses', expenses],
-    ].filter(([, l]) => (l as Hit[]).length) as [string, Hit[]][];
+      ['Companies', comps],
+      ['Bills', bills],
+      ['Orders', orders],
+      ['Customers', customerHits],
+      ['Employees', employeeHits],
+      ['Expenses', expenseHits],
+      ['Machines', machines],
+    ] as [string, Hit[]][]).filter(([, l]) => l.length);
   }, [db, q]);
 
   const all = groups.flatMap(([, l]) => l);

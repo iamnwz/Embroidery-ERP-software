@@ -1,72 +1,66 @@
 import { useMemo, useState } from 'react';
-import { Plus, Download } from 'lucide-react';
+import { Plus, Download, Factory } from 'lucide-react';
 import { Badge, Chips, PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
-import { OrderForm } from '../components/forms';
+import { OrderForm, ProductionForm } from '../components/orderForms';
+import { Progress } from '../components/OrderViews';
 import { useStore } from '../store/store';
-import { byId, laterPaymentsByOrder, orderBalance, orderTotal } from '../store/selectors';
-import { ORDER_STATUSES } from '../config';
+import { ORDER_STATUSES, byId, isOpenOrder, isOverdue, orderTotal, producedByOrder } from '../store/selectors';
 import { fmtShort, matches, money, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
 import { useLinkParams } from '../lib/useParams';
-import type { Order } from '../types';
+import type { Order, OrderStatus } from '../types';
 
+type Filter = 'OPEN' | 'ALL' | OrderStatus;
+
+/** Order book: every customer order with its produced-vs-ordered progress. */
 export default function OrdersPage() {
   const db = useStore();
-  const [status, setStatus] = useState<string>('All');
+  const [filter, setFilter] = useState<Filter>('OPEN');
   const [q, setQ] = useState('');
-  const [edit, setEdit] = useState<Order | 'new' | null>(null);
-  const custs = useMemo(() => byId(db.customers), [db.customers]);
-  const later = useMemo(() => laterPaymentsByOrder(db), [db]);
-  const T = today();
-  useLinkParams(['open'], (p) => {
+  const [open, setOpen] = useState<Order | 'new' | null>(null);
+  const [prod, setProd] = useState(false);
+  useLinkParams(['open', 'q'], (p) => {
     const o = db.orders.find((x) => x.id === p.get('open'));
-    if (o) setEdit(o);
+    if (o) setOpen(o);
+    if (p.get('q')) {
+      setQ(p.get('q')!);
+      setFilter('ALL');
+    }
   });
+  const customers = useMemo(() => byId(db.customers), [db.customers]);
+  const produced = useMemo(() => producedByOrder(db), [db]);
+  const day = today();
 
+  const inFilter = (o: Order, f: Filter) => (f === 'ALL' ? true : f === 'OPEN' ? isOpenOrder(o) : o.status === f);
   const rows = db.orders
-    .filter((o) => status === 'All' || o.status === status)
-    .filter((o) => matches(q, o.orderNo, o.designNo, o.garment, custs.get(o.customerId)?.name, o.notes))
-    .sort((a, b) => b.date.localeCompare(a.date) || b.orderNo.localeCompare(a.orderNo));
-
-  const sum = (f: (o: Order) => number) => (list: Order[]) => list.reduce((s, o) => s + (o.status === 'Cancelled' ? 0 : f(o)), 0);
+    .filter((o) => inFilter(o, filter) && matches(q, o.orderNo, customers.get(o.customerId)?.name, o.design, o.garment, o.status, o.note))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.orderNo.localeCompare(a.orderNo, undefined, { numeric: true }));
 
   const cols: Col<Order>[] = [
-    { label: 'Order No.', cell: (o) => <span className="strong">{o.orderNo}</span> },
+    { label: 'Order #', cell: (o) => <span className="strong nowrap">{o.orderNo}</span> },
     { label: 'Date', cell: (o) => <span className="nowrap">{fmtShort(o.date)}</span> },
-    { label: 'Customer', cell: (o) => custs.get(o.customerId)?.name },
-    { label: 'Design', cell: (o) => <span className="strong">{o.designNo}</span> },
-    { label: 'Garment', cell: (o) => o.garment },
-    { label: 'Pic', cell: (o) => (o.referenceImage ? <img className="thumb" src={o.referenceImage} alt="" /> : null) },
-    { label: 'Qty', num: true, cell: (o) => num(o.quantity), total: (l) => num(l.reduce((s, o) => s + o.quantity, 0)) },
-    { label: 'Rate', num: true, cell: (o) => num(o.rate) },
-    { label: 'Total', num: true, cell: (o) => num(orderTotal(o)), total: (l) => num(sum(orderTotal)(l)) },
-    {
-      label: 'Advance',
-      num: true,
-      cell: (o) => (
-        <>
-          {num(o.advance)}
-          {later.get(o.id) ? <span className="sub">+ {num(later.get(o.id)!)} later</span> : null}
-        </>
-      ),
-      total: (l) => num(sum((o) => o.advance + (later.get(o.id) || 0))(l)),
-    },
-    { label: 'Balance', num: true, cell: (o) => num(orderBalance(o, later)), className: (o) => (orderBalance(o, later) > 0 ? 'text-danger strong' : ''), total: (l) => num(sum((o) => orderBalance(o, later))(l)) },
-    {
-      label: 'Delivery',
-      cell: (o) => <span className={`nowrap ${o.deliveryDate < T && !['Delivered', 'Cancelled', 'Completed'].includes(o.status) ? 'text-danger strong' : ''}`}>{fmtShort(o.deliveryDate)}</span>,
-    },
+    { label: 'Customer', cell: (o) => customers.get(o.customerId)?.name ?? '?' },
+    { label: 'Design / garment', cell: (o) => <span className="stack-cell"><span className="strong nowrap">{o.design}</span>{o.garment && <span className="muted small nowrap">{o.garment}</span>}</span> },
+    ...(rows.some((o) => o.image) ? [{ label: 'Pic', cell: (o: Order) => (o.image ? <img className="thumb" src={o.image} alt="" /> : '') }] : []),
+    { label: 'Qty', num: true, cell: (o) => num(o.qty), total: (l) => num(l.reduce((s, o) => s + o.qty, 0)) },
+    { label: 'Produced', cell: (o) => <Progress done={produced.get(o.id) || 0} total={o.qty} /> },
+    { label: 'Rate', num: true, cell: (o) => num(o.rate, 2) },
+    { label: 'Total', num: true, cell: (o) => <span className={o.status === 'Cancelled' ? 'muted' : 'strong'}>{num(orderTotal(o))}</span>, total: (l) => num(l.reduce((s, o) => s + (o.status === 'Cancelled' ? 0 : orderTotal(o)), 0)) },
+    { label: 'Delivery', cell: (o) => <span className={`nowrap ${isOverdue(o, day) ? 'text-danger strong' : ''}`} title={isOverdue(o, day) ? 'Overdue' : undefined}>{o.deliveryDate ? fmtShort(o.deliveryDate) : '—'}{isOverdue(o, day) ? ' !' : ''}</span> },
     { label: 'Status', cell: (o) => <Badge>{o.status}</Badge> },
   ];
 
+  const count = (f: Filter) => db.orders.filter((o) => inFilter(o, f)).length;
+  const openOrders = db.orders.filter(isOpenOrder);
+  const piecesLeft = openOrders.reduce((s, o) => s + Math.max(0, o.qty - (produced.get(o.id) || 0)), 0);
+  const overdue = openOrders.filter((o) => isOverdue(o, day)).length;
+
   const exportCSV = () =>
     downloadCSV(
-      `orders-${T}.csv`,
-      ['Order No', 'Date', 'Customer', 'Design', 'Garment', 'Quantity', 'Rate', 'Total', 'Advance', 'Paid later', 'Balance', 'Delivery', 'Status', 'Notes'],
-      rows.map((o) => [o.orderNo, o.date, custs.get(o.customerId)?.name ?? '', o.designNo, o.garment ?? '', o.quantity, o.rate, orderTotal(o), o.advance, later.get(o.id) || 0, orderBalance(o, later), o.deliveryDate, o.status, o.notes ?? '']),
+      `orders-${day}.csv`,
+      ['Order #', 'Date', 'Customer', 'Design', 'Garment', 'Qty', 'Produced', 'Rate', 'Total', 'Delivery date', 'Status', 'Notes'],
+      rows.map((o) => [o.orderNo, o.date, customers.get(o.customerId)?.name ?? '', o.design, o.garment ?? '', o.qty, produced.get(o.id) || 0, o.rate, orderTotal(o), o.deliveryDate ?? '', o.status, o.note ?? '']),
     );
-
-  const count = (s: string) => (s === 'All' ? db.orders.length : db.orders.filter((o) => o.status === s).length);
 
   return (
     <>
@@ -75,22 +69,30 @@ export default function OrdersPage() {
         actions={
           <>
             <button className="btn" onClick={exportCSV}><Download size={16} /> Excel</button>
-            <button className="btn btn-primary" onClick={() => setEdit('new')}><Plus size={16} /> New order</button>
+            <button className="btn" onClick={() => setProd(true)}><Factory size={16} /> Add production</button>
+            <button className="btn btn-primary" onClick={() => setOpen('new')}><Plus size={16} /> New order</button>
           </>
         }
       />
+      <p className="page-intro">Customer orders. “Produced” is added up automatically from the daily production entries. Click an order to change it, add production or record a payment.</p>
       <div className="toolbar">
-        <Chips options={['All', ...ORDER_STATUSES].map((s) => ({ id: s, label: s, count: count(s) }))} value={status} onChange={setStatus} />
+        <Chips
+          options={[{ id: 'OPEN' as Filter, label: 'Open', count: count('OPEN') }, ...ORDER_STATUSES.map((s) => ({ id: s as Filter, label: s, count: count(s) })), { id: 'ALL' as Filter, label: 'All', count: count('ALL') }]}
+          value={filter}
+          onChange={setFilter}
+        />
       </div>
       <div className="toolbar">
-        <SearchBox value={q} onChange={setQ} placeholder="Search order no, customer, design, garment…" />
+        <SearchBox value={q} onChange={setQ} placeholder="Search order #, customer, design…" />
         <span className="summary">
-          {rows.length} orders · Balance <b>{money(sum((o) => orderBalance(o, later))(rows))}</b>
+          Open orders: <b>{openOrders.length}</b> · Pieces still to make: <b>{num(piecesLeft)}</b>
+          {overdue > 0 && <> · <b className="text-danger">{overdue} overdue</b></>}
+          {' '}· Open order value: <b>{money(openOrders.reduce((s, o) => s + orderTotal(o), 0))}</b>
         </span>
       </div>
-      <Sheet cols={cols} rows={rows} onRowClick={(o) => setEdit(o)} empty="No orders found" />
-      <p className="hint-line">Click any row to see or change the order. Red delivery date = late.</p>
-      {edit && <OrderForm order={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
+      <Sheet cols={cols} rows={rows} onRowClick={setOpen} empty={db.orders.length ? 'No orders match.' : 'No orders yet — click “New order”.'} />
+      {open && <OrderForm order={open === 'new' ? undefined : open} onClose={() => setOpen(null)} />}
+      {prod && <ProductionForm onClose={() => setProd(false)} />}
     </>
   );
 }

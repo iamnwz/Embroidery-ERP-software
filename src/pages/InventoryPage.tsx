@@ -1,60 +1,72 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Plus, Download, Trash2, Pencil } from 'lucide-react';
-import { Chips, Field, FormButtons, Modal, NumInput, PageHeader, SearchBox, Select, Sheet, confirmAction, type Col } from '../components/ui';
-import { StockForm, itemLabel } from '../components/forms';
-import { notify } from '../components/ui/toast';
+import { useMemo, useState } from 'react';
+import { Plus, Download, SlidersHorizontal, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+import { Chips, PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
+import { AdjustForm, ItemForm, StockInForm, StockOutForm } from '../components/forms';
+import { ItemRegister } from '../components/StockViews';
 import { useStore } from '../store/store';
-import { isLow, stockForMonth } from '../store/selectors';
-import { INVENTORY_CATEGORIES } from '../config';
-import { currentMonth, fmtShort, matches, money, num, today, uid } from '../lib/format';
+import { byId, isLow, itemSearchText, itemTitle, stockLines, valueRate } from '../store/selectors';
+import { FIELD_LABELS } from '../config';
+import { matches, money, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
-import type { InventoryItem } from '../types';
-
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+import { useLinkParams } from '../lib/useParams';
+import type { FieldKey, Item } from '../types';
 
 export default function InventoryPage() {
   const db = useStore();
-  const [params, setParams] = useSearchParams();
-  const [view, setView] = useState<string>(params.get('filter') === 'low' ? 'LOW' : 'ALL');
+  const [view, setView] = useState('ALL');
   const [q, setQ] = useState('');
-  const [move, setMove] = useState<{ type: 'IN' | 'OUT'; itemId?: string } | null>(null);
-  const [edit, setEdit] = useState<InventoryItem | 'new' | null>(null);
+  const [showOld, setShowOld] = useState(false);
   const [register, setRegister] = useState<string | null>(null);
-  const month = currentMonth();
-  const monthName = MONTH_NAMES[Number(month.slice(5)) - 1];
-  const lines = useMemo(() => stockForMonth(db, month), [db, month]);
-  const categories = useMemo(() => [...new Set([...INVENTORY_CATEGORIES, ...db.items.map((i) => i.category)])], [db.items]);
+  const [form, setForm] = useState<{ kind: 'in' | 'out' | 'adj' | 'new'; itemId?: string } | null>(null);
+  useLinkParams(['item', 'filter', 'q'], (p) => {
+    if (p.get('item')) setRegister(p.get('item'));
+    if (p.get('filter') === 'low') setView('LOW');
+    if (p.get('q')) setQ(p.get('q')!);
+  });
 
-  // opened from search / dashboard: ?item=<id> or ?filter=low
-  useEffect(() => {
-    const id = params.get('item');
-    const f = params.get('filter');
-    if (!id && !f) return;
-    if (id) setRegister(id);
-    if (f === 'low') setView('LOW');
-    setParams({}, { replace: true });
-  }, [params, setParams]);
+  const cats = useMemo(() => [...db.categories].sort((a, b) => a.sort - b.sort), [db.categories]);
+  const catMap = useMemo(() => byId(db.categories), [db.categories]);
+  const companies = useMemo(() => byId(db.companies), [db.companies]);
+  const lines = useMemo(() => stockLines(db), [db]);
+  const bal = (i: Item) => lines.get(i.id)?.balance ?? 0;
+  const low = (i: Item) => i.active && isLow(i, bal(i));
+  const vrate = (i: Item) => valueRate(db, i);
 
-  const bal = (i: InventoryItem) => lines.get(i.id)?.balance ?? 0;
-  const low = (i: InventoryItem) => isLow(i, bal(i));
+  const current = cats.find((c) => c.id === view);
+  const rows = db.items
+    .filter((i) => i.active || showOld)
+    .filter((i) => (view === 'ALL' ? true : view === 'LOW' ? low(i) : i.categoryId === view))
+    .filter((i) => matches(q, itemSearchText(i, catMap), companies.get(i.companyId ?? '')?.name))
+    .sort(
+      (a, b) =>
+        (catMap.get(a.categoryId)?.sort ?? 99) - (catMap.get(b.categoryId)?.sort ?? 99) ||
+        (a.group ?? '').localeCompare(b.group ?? '') ||
+        itemTitle(a, catMap.get(a.categoryId)).localeCompare(itemTitle(b, catMap.get(b.categoryId)), undefined, { numeric: true }),
+    );
+  const totalValue = rows.reduce((s, i) => s + bal(i) * vrate(i).rate, 0);
   const lowCount = db.items.filter(low).length;
 
-  const rows = db.items
-    .filter((i) => (view === 'ALL' ? true : view === 'LOW' ? low(i) : i.category === view))
-    .filter((i) => matches(q, i.category, i.name, i.type, i.code))
-    .sort((a, b) => categories.indexOf(a.category) - categories.indexOf(b.category) || a.name.localeCompare(b.name) || a.code.localeCompare(b.code, undefined, { numeric: true }));
-  const value = rows.reduce((s, i) => s + bal(i) * i.rate, 0);
-  const showCat = view === 'ALL' || view === 'LOW';
-
-  const cols: Col<InventoryItem>[] = [
-    ...(showCat ? [{ label: 'Category', cell: (i: InventoryItem) => <span className="muted">{i.category}</span> }] : []),
-    { label: 'Item', cell: (i) => <span className="strong">{i.name}</span> },
-    { label: 'Type', cell: (i) => i.type },
-    { label: 'Code', cell: (i) => i.code },
-    { label: `Opening 1 ${monthName}`, num: true, cell: (i) => <span className="muted">{num(lines.get(i.id)?.opening ?? 0, 2)}</span> },
+  // the item's own fields when one category is open, otherwise one "Item" column
+  const fieldCols: Col<Item>[] = current
+    ? current.fields.map((k: FieldKey) => ({ label: FIELD_LABELS[k], cell: (i: Item) => <span className={k === 'code' || k === 'name' ? 'strong' : ''}>{(i as unknown as Record<string, string | undefined>)[k] ?? ''}</span> }))
+    : [
+        { label: 'Category', cell: (i) => <span className="muted">{catMap.get(i.categoryId)?.name}</span> },
+        { label: 'Item', cell: (i) => <span className="strong">{i.group ? <span className="muted" style={{ fontWeight: 400 }}>{i.group} · </span> : null}{itemTitle(i, catMap.get(i.categoryId))}</span> },
+      ];
+  const cols: Col<Item>[] = [
+    ...fieldCols,
+    { label: 'Opening', num: true, cell: (i) => <span className="muted">{num(lines.get(i.id)?.opening ?? 0, 2)}</span> },
     { label: 'IN', num: true, cell: (i) => (lines.get(i.id)?.in ? <span className="text-green">+{num(lines.get(i.id)!.in, 2)}</span> : <span className="muted">—</span>) },
-    { label: 'OUT', num: true, cell: (i) => (lines.get(i.id)?.out ? <span>−{num(lines.get(i.id)!.out, 2)}</span> : <span className="muted">—</span>) },
+    { label: 'OUT', num: true, cell: (i) => (lines.get(i.id)?.out ? `−${num(lines.get(i.id)!.out, 2)}` : <span className="muted">—</span>) },
+    {
+      label: 'Other',
+      num: true,
+      cell: (i) => {
+        const l = lines.get(i.id);
+        const o = (l?.adjust ?? 0) - (l?.returned ?? 0);
+        return o ? <span title="Returns to company and stock corrections">{o > 0 ? '+' : '−'}{num(Math.abs(o), 2)}</span> : <span className="muted">—</span>;
+      },
+    },
     {
       label: 'Balance',
       num: true,
@@ -66,14 +78,15 @@ export default function InventoryPage() {
         </span>
       ),
     },
-    { label: 'Rate', num: true, cell: (i) => num(i.rate, 2) },
-    { label: 'Amount', num: true, cell: (i) => num(bal(i) * i.rate), total: () => num(value) },
+    { label: 'Rate', num: true, cell: (i) => { const v = vrate(i); return v.rate ? <span title={`Latest ${v.basis} rate`}>{num(v.rate, 2)}</span> : <span className="muted">—</span>; } },
+    { label: 'Value', num: true, cell: (i) => num(bal(i) * vrate(i).rate), total: () => num(totalValue) },
+    { label: 'Company', cell: (i) => <span className="muted">{companies.get(i.companyId ?? '')?.name}</span> },
     {
       label: ' ',
       cell: (i) => (
         <span onClick={(e) => e.stopPropagation()}>
-          <button className="btn" onClick={() => setMove({ type: 'IN', itemId: i.id })}>IN</button>{' '}
-          <button className="btn" onClick={() => setMove({ type: 'OUT', itemId: i.id })}>OUT</button>
+          <button className="btn" onClick={() => setForm({ kind: 'in', itemId: i.id })}>IN</button>{' '}
+          <button className="btn" onClick={() => setForm({ kind: 'out', itemId: i.id })}>OUT</button>
         </span>
       ),
       className: () => 'act',
@@ -83,18 +96,13 @@ export default function InventoryPage() {
   const exportCSV = () =>
     downloadCSV(
       `stock-${today()}.csv`,
-      ['Category', 'Item', 'Type', 'Code', `Opening 1 ${monthName}`, 'IN', 'OUT', 'Balance', 'Unit', 'Rate', 'Amount', 'Low stock at'],
+      ['Category', 'Group', 'Item', 'Size', 'Type', 'Code', 'Description', 'GAZ', 'Unit', 'Opening', 'IN', 'OUT', 'Returned', 'Adjusted', 'Balance', 'Rate', 'Rate basis', 'Value', 'Company', 'Low stock at'],
       rows.map((i) => {
-        const l = lines.get(i.id);
-        return [i.category, i.name, i.type, i.code, l?.opening ?? 0, l?.in ?? 0, l?.out ?? 0, bal(i), i.unit ?? '', i.rate, bal(i) * i.rate, i.minQty ?? ''];
+        const l = lines.get(i.id)!;
+        const v = vrate(i);
+        return [catMap.get(i.categoryId)?.name ?? '', i.group ?? '', i.name ?? '', i.size ?? '', i.type ?? '', i.code ?? '', i.description ?? '', i.gaz ?? '', i.unit ?? '', l.opening, l.in, l.out, l.returned, l.adjust, l.balance, v.rate, v.basis, l.balance * v.rate, companies.get(i.companyId ?? '')?.name ?? '', i.minQty ?? ''];
       }),
     );
-
-  const chipOpts = [
-    { id: 'ALL', label: 'All', count: db.items.length },
-    ...categories.map((c) => ({ id: c, label: c, count: db.items.filter((i) => i.category === c).length })),
-    { id: 'LOW', label: '⚠ Low stock', count: lowCount },
-  ];
 
   return (
     <>
@@ -103,158 +111,44 @@ export default function InventoryPage() {
         actions={
           <>
             <button className="btn" onClick={exportCSV}><Download size={16} /> Excel</button>
-            <button className="btn" onClick={() => setEdit('new')}><Plus size={16} /> Add item</button>
-            <button className="btn btn-primary" onClick={() => setMove({ type: 'IN' })}>Stock IN / OUT</button>
+            <button className="btn" onClick={() => setForm({ kind: 'adj' })}><SlidersHorizontal size={16} /> Adjustment / return</button>
+            <button className="btn" onClick={() => setForm({ kind: 'new' })}><Plus size={16} /> Add item</button>
+            <button className="btn" onClick={() => setForm({ kind: 'out' })}><ArrowUpFromLine size={16} /> Stock OUT</button>
+            <button className="btn btn-primary" onClick={() => setForm({ kind: 'in' })}><ArrowDownToLine size={16} /> Stock IN</button>
           </>
         }
       />
       <div className="toolbar">
-        <SearchBox value={q} onChange={setQ} placeholder="Find any item — e.g. seq 301, zari gold, needle" />
+        <SearchBox value={q} onChange={setQ} placeholder="Find item — seq 301, 3mm plane, zari 1507, bobin white" />
+        <label className="row small" style={{ cursor: 'pointer' }}>
+          <input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Show items not in use
+        </label>
         <span className="summary">
-          Stock value: <b>{money(value)}</b>
-          {lowCount > 0 && (
-            <>
-              {' · '}
-              <button className="link-btn text-danger" onClick={() => setView('LOW')}>{lowCount} items low</button>
-            </>
-          )}
+          {rows.length} items · Stock value <b>{money(totalValue)}</b>
+          {lowCount > 0 && <> · <button className="link-btn text-danger" onClick={() => setView('LOW')}>{lowCount} low</button></>}
         </span>
       </div>
       <div className="toolbar">
-        <Chips options={chipOpts} value={view} onChange={setView} />
+        <Chips
+          options={[
+            { id: 'ALL', label: 'All', count: db.items.filter((i) => i.active).length },
+            ...cats.map((c) => ({ id: c.id, label: c.name, count: db.items.filter((i) => i.active && i.categoryId === c.id).length })),
+            { id: 'LOW', label: '⚠ Low stock', count: lowCount },
+          ]}
+          value={view}
+          onChange={setView}
+        />
       </div>
-      <Sheet cols={cols} rows={rows} onRowClick={(i) => setRegister(i.id)} empty={view === 'LOW' ? 'No item is low right now.' : q ? 'No item matches your search.' : 'No items yet — click “Add item”.'} />
-      <p className="hint-line">Opening + IN − OUT = Balance (this month). Amount = Balance × Rate. Purchases are added as IN automatically. Click a row to see its full IN / OUT record.</p>
+      <Sheet cols={cols} rows={rows} onRowClick={(i) => setRegister(i.id)} rowClass={(i) => (i.active ? '' : 'row-off')} empty={q ? 'No item matches your search.' : view === 'LOW' ? 'No item is low right now.' : 'No items yet — click “Add item”.'} />
+      <p className="hint-line">
+        Balance = Opening + IN − OUT ± Other (returns and corrections). Value = Balance × the latest purchase rate (or rate-list / opening rate if never bought) — an estimate only. Click a row for the item’s full history.
+      </p>
 
-      {register && <ItemRegister itemId={register} onClose={() => setRegister(null)} onMove={(type) => setMove({ type, itemId: register })} onEdit={(i) => setEdit(i)} />}
-      {move && <StockForm type={move.type} itemId={move.itemId} onClose={() => setMove(null)} />}
-      {edit && <ItemForm item={edit === 'new' ? undefined : edit} category={INVENTORY_CATEGORIES.includes(view) ? view : INVENTORY_CATEGORIES[0]} categories={categories} onClose={() => setEdit(null)} />}
+      {register && <ItemRegister itemId={register} onClose={() => setRegister(null)} />}
+      {form?.kind === 'in' && <StockInForm itemId={form.itemId} onClose={() => setForm(null)} />}
+      {form?.kind === 'out' && <StockOutForm itemId={form.itemId} onClose={() => setForm(null)} />}
+      {form?.kind === 'adj' && <AdjustForm onClose={() => setForm(null)} />}
+      {form?.kind === 'new' && <ItemForm categoryId={current?.id} onClose={() => setForm(null)} />}
     </>
-  );
-}
-
-/** IN / OUT / BALANCE record of one item, like a stock register page */
-function ItemRegister({ itemId, onClose, onMove, onEdit }: { itemId: string; onClose: () => void; onMove: (t: 'IN' | 'OUT') => void; onEdit: (i: InventoryItem) => void }) {
-  const db = useStore();
-  const item = db.items.find((i) => i.id === itemId);
-  if (!item) return null;
-  let bal = item.openingQty;
-  const rows = [
-    { id: 'open', date: '', detail: 'Opening stock', inQ: item.openingQty, outQ: 0, bal: item.openingQty, entryId: '' },
-    ...db.stock
-      .filter((s) => s.itemId === itemId)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .map((s) => {
-        bal += s.type === 'IN' ? s.qty : -s.qty;
-        return { id: s.id, date: s.date, detail: s.note || (s.type === 'IN' ? 'Stock in' : 'Stock out'), inQ: s.type === 'IN' ? s.qty : 0, outQ: s.type === 'OUT' ? s.qty : 0, bal, entryId: s.purchaseId ? '' : s.id };
-      }),
-  ];
-  const del = async (id: string) => {
-    if (await confirmAction('Delete this stock entry?')) db.remove('stock', id);
-  };
-  return (
-    <Modal
-      title={`${itemLabel(item)} (${item.category})`}
-      onClose={onClose}
-      width={720}
-      footer={
-        <>
-          <button className="btn btn-ghost" onClick={() => onEdit(item)}><Pencil size={14} /> Edit item</button>
-          <span className="spacer" />
-          <button className="btn" onClick={() => onMove('IN')}>+ IN</button>
-          <button className="btn" onClick={() => onMove('OUT')}>− OUT</button>
-          <button className="btn btn-primary" onClick={onClose}>Close</button>
-        </>
-      }
-    >
-      <div className="calc" style={{ marginBottom: 12 }}>
-        <div><span>Balance now</span><strong className={isLow(item, bal) ? 'text-danger' : ''}>{num(bal, 2)} {item.unit ?? ''}</strong></div>
-        <div><span>Rate</span><strong>{money(item.rate)}</strong></div>
-        <div><span>Amount</span><strong>{money(bal * item.rate)}</strong></div>
-        <div><span>Low stock at</span><strong>{item.minQty ? num(item.minQty) : '—'}</strong></div>
-      </div>
-      <Sheet
-        cols={[
-          { label: 'Date', cell: (r) => <span className="nowrap">{r.date ? fmtShort(r.date) : '—'}</span> },
-          { label: 'Detail', cell: (r) => r.detail },
-          { label: 'IN', num: true, cell: (r) => (r.inQ ? <span className="text-green">{num(r.inQ, 2)}</span> : '') },
-          { label: 'OUT', num: true, cell: (r) => (r.outQ ? num(r.outQ, 2) : '') },
-          { label: 'BALANCE', num: true, cell: (r) => <span className="strong">{num(r.bal, 2)}</span> },
-          { label: ' ', cell: (r) => (r.entryId ? <button className="icon-btn" onClick={() => del(r.entryId)} aria-label="Delete entry"><Trash2 size={14} /></button> : null), className: () => 'act' },
-        ]}
-        rows={rows}
-      />
-      <p className="hint-line">Purchase entries are changed from the Purchases page.</p>
-    </Modal>
-  );
-}
-
-function ItemForm({ item, category, categories, onClose }: { item?: InventoryItem; category: string; categories: string[]; onClose: () => void }) {
-  const db = useStore();
-  const [f, setF] = useState({
-    category: item?.category ?? category,
-    name: item?.name ?? '',
-    type: item?.type ?? '',
-    code: item?.code ?? '',
-    unit: item?.unit ?? '',
-    openingQty: (item?.openingQty ?? '') as number | '',
-    rate: (item?.rate ?? '') as number | '',
-    minQty: (item?.minQty ?? '') as number | '',
-  });
-  const save = () => {
-    if (!f.name.trim()) return notify('Please enter the item name', 'error');
-    const dup = db.items.find((i) => i.id !== item?.id && f.code.trim() && i.category === f.category && i.code.trim().toLowerCase() === f.code.trim().toLowerCase());
-    if (dup) return notify(`Code ${f.code} is already used by ${itemLabel(dup)}`, 'error');
-    db.save('items', {
-      id: item?.id ?? uid(),
-      category: f.category,
-      name: f.name.trim(),
-      type: f.type.trim(),
-      code: f.code.trim(),
-      unit: f.unit.trim() || undefined,
-      openingQty: Number(f.openingQty) || 0,
-      rate: Number(f.rate) || 0,
-      minQty: f.minQty === '' ? undefined : Number(f.minQty),
-    });
-    notify(item ? 'Item saved' : 'Item added');
-    onClose();
-  };
-  const del = async () => {
-    if (!item) return;
-    if (db.stock.some((s) => s.itemId === item.id) || db.purchases.some((p) => p.itemId === item.id)) return notify('This item has IN/OUT entries, so it cannot be deleted.', 'error');
-    if (await confirmAction(`Delete ${item.name} ${item.type}?`)) {
-      db.remove('items', item.id);
-      onClose();
-    }
-  };
-  return (
-    <Modal title={item ? 'Edit item' : 'Add item'} onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={item ? del : undefined} />}>
-      <div className="form">
-        <Field label="Category">
-          <Select value={f.category} onChange={(v) => setF({ ...f, category: v })} options={categories} />
-        </Field>
-        <Field label="Item">
-          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Sequin" />
-        </Field>
-        <Field label="Type">
-          <input className="input" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })} placeholder="e.g. Plane, Cup" />
-        </Field>
-        <Field label="Code">
-          <input className="input" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} placeholder="e.g. 301" />
-        </Field>
-        <Field label="Rate (Rs)">
-          <NumInput value={f.rate} onChange={(v) => setF({ ...f, rate: v })} />
-        </Field>
-        <Field label="Unit (optional)">
-          <input className="input" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="kg, cone, meter…" />
-        </Field>
-        <Field label="Opening stock" hint={item ? 'Quantity at the start. Use IN / OUT for changes.' : 'Quantity in store right now'}>
-          <NumInput value={f.openingQty} onChange={(v) => setF({ ...f, openingQty: v })} />
-        </Field>
-        <Field label="Low stock alert at" hint="Shows “Low” when balance reaches this. Leave empty for no alert.">
-          <NumInput value={f.minQty} onChange={(v) => setF({ ...f, minQty: v })} />
-        </Field>
-      </div>
-    </Modal>
   );
 }

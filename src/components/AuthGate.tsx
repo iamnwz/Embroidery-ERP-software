@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { LogIn, UserPlus, RefreshCw } from 'lucide-react';
-import { supabase, supabaseConfigured } from '../lib/supabase';
+import { demoMode, supabase, supabaseConfigured } from '../lib/supabase';
+import { buildSeed } from '../data/seed';
 import { hydrate, loadAll, startSync, stopSync } from '../store/cloud';
 import { emptyDB, useStore } from '../store/store';
 
@@ -41,6 +42,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (demoMode) {
+      // local demo: sample data in memory, nothing is saved
+      hydrate(buildSeed());
+      setPhase('ready');
+      return;
+    }
     if (!supabase) return;
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       // run outside the auth callback (recommended by supabase-js)
@@ -57,6 +64,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, [load]);
 
+  if (demoMode)
+    return phase === 'ready' ? (
+      <>
+        <div className="demo-bar">Local demo mode — sample data only, nothing is saved. (Started with <code>npm run dev:demo</code>.)</div>
+        {children}
+      </>
+    ) : null;
   if (!supabaseConfigured) {
     return (
       <Centered>

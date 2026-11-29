@@ -1,76 +1,90 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ClipboardList, Factory, ArrowLeftRight, ShoppingCart, Receipt, Wallet } from 'lucide-react';
-import { Badge, Box, PageHeader, Sheet } from '../components/ui';
-import { ExpenseForm, OrderForm, PaymentForm, ProductionForm, PurchaseForm, StockForm } from '../components/forms';
+import { ArrowDownToLine, ArrowUpFromLine, Wallet, PackagePlus, SlidersHorizontal, Tags } from 'lucide-react';
+import { Box, PageHeader, Sheet } from '../components/ui';
+import { AdjustForm, EntryForm, ItemForm, RateForm, StockInForm, StockOutForm } from '../components/forms';
 import { MonthExportButton } from '../components/MonthExport';
 import { useStore } from '../store/store';
-import { byId, customerAccounts, lowStock, stockByItem, supplierAccounts } from '../store/selectors';
-import { addDays, currentMonth, fmtMonth, fmtShort, money, num, today } from '../lib/format';
+import { byId, companyAccounts, customerAccounts, isOpenOrder, isOverdue, itemTitle, lowStock, moveAmount, producedByOrder, stockByItem, valueRate } from '../store/selectors';
+import { Progress } from '../components/OrderViews';
+import { currentMonth, fmtMonth, fmtShort, money, num, today } from '../lib/format';
 
-type Form = 'order' | 'production' | 'stock' | 'purchase' | 'expense' | 'payment' | null;
-
+type Form = 'in' | 'out' | 'pay' | 'item' | 'adj' | 'rate' | null;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-/** Day-to-day view: what to enter, what is due, what is low, who owes what. */
+/** Overview for the day: what came in, what went out, what is low, who is owed, which orders are due.
+ *  Money for the month (expenses, profit) lives on its own pages. */
 export default function Dashboard() {
   const db = useStore();
   const nav = useNavigate();
   const [form, setForm] = useState<Form>(null);
-  const T = today();
   const month = currentMonth();
   const monthName = fmtMonth(month).split(' ')[0];
 
-  const custs = useMemo(() => byId(db.customers), [db.customers]);
+  const items = useMemo(() => byId(db.items), [db.items]);
+  const cats = useMemo(() => byId(db.categories), [db.categories]);
+  const companies = useMemo(() => byId(db.companies), [db.companies]);
   const machines = useMemo(() => byId(db.machines), [db.machines]);
-  const emp = useMemo(() => byId(db.employees), [db.employees]);
   const stock = useMemo(() => stockByItem(db), [db]);
   const low = useMemo(() => lowStock(db), [db]);
-  const cAcc = useMemo(() => customerAccounts(db), [db]);
-  const sAcc = useMemo(() => supplierAccounts(db), [db]);
+  const acc = useMemo(() => companyAccounts(db), [db]);
 
-  const open = db.orders.filter((o) => !['Delivered', 'Cancelled'].includes(o.status));
-  const due = open.filter((o) => o.deliveryDate <= addDays(T, 7)).sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate));
-  const prodToday = db.production
-    .filter((p) => p.date === T)
-    .sort((a, b) => (machines.get(a.machineId)?.name ?? '').localeCompare(machines.get(b.machineId)?.name ?? '', undefined, { numeric: true }));
-  const monthExp = db.expenses.filter((e) => e.date.slice(0, 7) === month);
-  const recentExp = [...monthExp].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  const stockValue = db.items.reduce((s, i) => s + (stock.get(i.id) || 0) * i.rate, 0);
-  const toReceive = db.customers.map((c) => ({ id: c.id, name: c.name, bal: cAcc.get(c.id)?.balance ?? 0 })).filter((x) => x.bal > 0).sort((a, b) => b.bal - a.bal);
-  const toPay = db.suppliers.map((s) => ({ id: s.id, name: s.name, bal: sAcc.get(s.id)?.balance ?? 0 })).filter((x) => x.bal > 0).sort((a, b) => b.bal - a.bal);
-  const sumBal = (l: { bal: number }[]) => l.reduce((s, x) => s + x.bal, 0);
+  const name = (id: string) => {
+    const it = items.get(id);
+    return it ? `${cats.get(it.categoryId)?.name ?? ''} · ${it.group ? `${it.group} · ` : ''}${itemTitle(it, cats.get(it.categoryId))}` : '?';
+  };
+  const byDateDesc = <T extends { date: string }>(l: T[]) => [...l].sort((a, b) => b.date.localeCompare(a.date));
+  const ins = byDateDesc(db.moves.filter((m) => m.kind === 'IN'));
+  const outs = byDateDesc(db.moves.filter((m) => m.kind === 'OUT'));
+  const monthIns = ins.filter((m) => m.date.slice(0, 7) === month);
+  const monthOuts = outs.filter((m) => m.date.slice(0, 7) === month);
+  const activeItems = db.items.filter((i) => i.active);
+  const stockValue = activeItems.reduce((s, i) => s + (stock.get(i.id) || 0) * valueRate(db, i).rate, 0);
+  const payables = db.companies.map((c) => ({ id: c.id, name: c.name, bal: acc.get(c.id)?.balance ?? 0 })).filter((x) => x.bal !== 0).sort((a, b) => b.bal - a.bal);
+  const totalPayable = payables.reduce((s, x) => s + Math.max(0, x.bal), 0);
+
+  const day = today();
+  const produced = producedByOrder(db);
+  const customersById = byId(db.customers);
+  const dueOrders = db.orders.filter(isOpenOrder).sort((a, b) => (a.deliveryDate ?? '9999').localeCompare(b.deliveryDate ?? '9999')).slice(0, 7);
+  const cacc = customerAccounts(db);
+  const receivables = db.customers.map((c) => ({ id: c.id, name: c.name, bal: cacc.get(c.id)?.balance ?? 0 })).filter((x) => x.bal !== 0).sort((a, b) => b.bal - a.bal);
+  const totalReceivable = receivables.reduce((s, x) => s + Math.max(0, x.bal), 0);
 
   const figures: { label: string; value: string; to: string; red?: boolean }[] = [
-    { label: 'Orders in hand', value: num(open.length), to: '/orders' },
-    { label: 'Production today', value: `${num(prodToday.reduce((s, p) => s + p.quantity, 0))} pcs`, to: '/production' },
-    { label: `Expenses in ${monthName}`, value: money(monthExp.reduce((s, e) => s + e.amount, 0)), to: '/expenses' },
-    { label: 'Stock value', value: money(stockValue), to: '/inventory' },
-    { label: 'To receive', value: money(sumBal(toReceive)), to: '/customers' },
-    { label: 'To pay', value: money(sumBal(toPay)), to: '/purchases?tab=suppliers' },
+    { label: 'Stock items', value: num(activeItems.length), to: '/inventory' },
+    { label: 'Low stock', value: num(low.length), to: '/inventory?filter=low', red: low.length > 0 },
+    { label: 'Stock value (estimate)', value: money(stockValue), to: '/inventory' },
+    { label: 'Payable to companies', value: money(totalPayable), to: '/companies' },
+    { label: `Received in ${monthName}`, value: money(monthIns.reduce((s, m) => s + moveAmount(m), 0)), to: '/stock?view=in' },
+    { label: `Issued in ${monthName}`, value: `${num(monthOuts.length)} entries`, to: '/stock?view=out' },
   ];
-
-  const quick: [Form, string, typeof ClipboardList][] = [
-    ['order', 'New order', ClipboardList],
-    ['production', 'Add production', Factory],
-    ['stock', 'Stock IN / OUT', ArrowLeftRight],
-    ['purchase', 'New purchase', ShoppingCart],
-    ['expense', 'Add expense', Receipt],
-    ['payment', 'Receive payment', Wallet],
+  const quick: [Form, string, typeof Wallet][] = [
+    ['in', 'Stock IN', ArrowDownToLine],
+    ['out', 'Stock OUT', ArrowUpFromLine],
+    ['pay', 'Pay a company', Wallet],
+    ['item', 'Add item', PackagePlus],
+    ['rate', 'New rate', Tags],
+    ['adj', 'Adjustment / return', SlidersHorizontal],
   ];
   const d = new Date();
 
   return (
-    <div className="stack" style={{ gap: 20 }}>
+    <div className="stack dash">
       <PageHeader
         title={
           <>
-            Today
+            Dashboard
             <span className="sub">{WEEKDAYS[d.getDay()]}, {d.getDate()} {fmtMonth(month)}</span>
           </>
         }
         actions={<MonthExportButton />}
       />
+      {db.settings.isSample && (
+        <div className="sample-banner">
+          <b>Sample data.</b> The items, companies, quantities and amounts shown are made up for trying the software. When you are ready, go to <button className="link-btn" onClick={() => nav('/settings')}>Settings</button> → “Clear sample data” and enter your real opening stock and company balances.
+        </div>
+      )}
 
       <div className="quick">
         {quick.map(([id, label, Icon]) => (
@@ -90,17 +104,30 @@ export default function Dashboard() {
       </div>
 
       <div className="two-col">
-        <Box title={<>Deliveries due <span className="count">{due.length}</span></>} actions={<button className="box-link" onClick={() => nav('/orders')}>All orders</button>}>
+        <Box title="Recently received" actions={<button className="box-link" onClick={() => nav('/stock?view=in')}>Stock IN</button>}>
           <Sheet
-            rows={due.slice(0, 7)}
-            onRowClick={(o) => nav(`/orders?open=${o.id}`)}
-            empty="Nothing due in the next 7 days"
+            rows={ins.slice(0, 6)}
+            onRowClick={(m) => nav(`/inventory?item=${m.itemId}`)}
+            empty="Nothing received yet"
             cols={[
-              { label: 'Order', cell: (o) => <span className="strong">{o.orderNo}</span> },
-              { label: 'Customer', cell: (o) => custs.get(o.customerId)?.name },
-              { label: 'Design', cell: (o) => o.designNo },
-              { label: 'Due', cell: (o) => <span className={o.deliveryDate < T ? 'text-danger strong nowrap' : 'nowrap'}>{o.deliveryDate < T ? 'Late · ' : ''}{fmtShort(o.deliveryDate)}</span> },
-              { label: 'Status', cell: (o) => <Badge>{o.status}</Badge> },
+              { label: 'Date', cell: (m) => <span className="nowrap">{fmtShort(m.date)}</span> },
+              { label: 'Item', cell: (m) => name(m.itemId) },
+              { label: 'Company', cell: (m) => companies.get(m.companyId ?? '')?.name },
+              { label: 'Qty', num: true, cell: (m) => <span className="text-green strong">+{num(m.qty, 2)}</span> },
+              { label: 'Amount', num: true, cell: (m) => num(moveAmount(m)) },
+            ]}
+          />
+        </Box>
+        <Box title="Recently issued" actions={<button className="box-link" onClick={() => nav('/stock?view=out')}>Stock OUT</button>}>
+          <Sheet
+            rows={outs.slice(0, 6)}
+            onRowClick={(m) => nav(`/inventory?item=${m.itemId}`)}
+            empty="Nothing issued yet"
+            cols={[
+              { label: 'Date', cell: (m) => <span className="nowrap">{fmtShort(m.date)}</span> },
+              { label: 'Item', cell: (m) => name(m.itemId) },
+              { label: 'Machine', cell: (m) => <span className="strong">{machines.get(m.machineId ?? '')?.name}</span> },
+              { label: 'Qty', num: true, cell: (m) => <span className="strong">−{num(m.qty, 2)}</span> },
             ]}
           />
         </Box>
@@ -111,72 +138,55 @@ export default function Dashboard() {
             onRowClick={(r) => nav(`/inventory?item=${r.id}`)}
             empty="All stock is above its alert level"
             cols={[
-              { label: 'Item', cell: (r) => <><span className="muted small">{r.item.category} · </span>{r.item.name} {r.item.type} — {r.item.code}</> },
+              { label: 'Item', cell: (r) => name(r.id) },
               { label: 'In stock', num: true, cell: (r) => <span className="text-danger strong">{num(r.qty, 2)}</span> },
               { label: 'Alert at', num: true, cell: (r) => <span className="muted">{num(r.item.minQty ?? 0)}</span> },
             ]}
           />
         </Box>
-
-        <Box title={<>Today’s production <span className="count">{num(prodToday.reduce((s, p) => s + p.quantity, 0))} pcs</span></>} actions={<button className="box-link" onClick={() => nav('/production')}>Production</button>}>
+        <Box title="Payable to companies" actions={<button className="box-link" onClick={() => nav('/companies')}>Companies</button>}>
           <Sheet
-            rows={prodToday}
-            onRowClick={() => nav('/production')}
-            empty="No production entered today yet"
+            rows={payables.slice(0, 7)}
+            onRowClick={(c) => nav(`/companies?open=${c.id}`)}
+            empty="Nothing payable"
             cols={[
-              { label: 'Machine', cell: (p) => machines.get(p.machineId)?.name },
-              { label: 'Design', cell: (p) => <span className="strong">{p.designNo}</span> },
-              { label: 'Operator', cell: (p) => (p.operatorId ? emp.get(p.operatorId)?.name : '—') },
-              { label: 'Produced', num: true, cell: (p) => num(p.quantity), total: (l) => num(l.reduce((s, p) => s + p.quantity, 0)) },
+              { label: 'Company', cell: (c) => <span className="strong">{c.name}</span> },
+              { label: 'Payable', num: true, cell: (c) => <span className={c.bal > 0 ? 'text-danger strong' : 'strong'}>{num(c.bal)}</span>, total: () => num(totalPayable) },
             ]}
           />
         </Box>
-
-        <Box title={<>Recent expenses <span className="count">{monthName}: {money(monthExp.reduce((s, e) => s + e.amount, 0))}</span></>} actions={<button className="box-link" onClick={() => nav('/expenses')}>Expenses</button>}>
+        <Box title="Orders due" actions={<button className="box-link" onClick={() => nav('/orders')}>Orders</button>}>
           <Sheet
-            rows={recentExp}
-            onRowClick={(e) => nav(`/expenses?open=${e.id}`)}
-            empty={`No expenses entered in ${monthName}`}
+            rows={dueOrders}
+            onRowClick={(o) => nav(`/orders?open=${o.id}`)}
+            empty="No open orders"
             cols={[
-              { label: 'Date', cell: (e) => <span className="nowrap">{fmtShort(e.date)}</span> },
-              { label: 'Expense', cell: (e) => e.title },
-              { label: 'Category', cell: (e) => <span className="muted">{e.category}</span> },
-              { label: 'Amount', num: true, cell: (e) => num(e.amount) },
+              { label: 'Order', cell: (o) => <span className="strong nowrap">{o.orderNo}</span> },
+              { label: 'Customer', cell: (o) => customersById.get(o.customerId)?.name },
+              { label: 'Produced', cell: (o) => <Progress done={produced.get(o.id) || 0} total={o.qty} /> },
+              { label: 'Delivery', cell: (o) => <span className={`nowrap ${isOverdue(o, day) ? 'text-danger strong' : ''}`}>{o.deliveryDate ? fmtShort(o.deliveryDate) : '—'}</span> },
             ]}
           />
         </Box>
-
-        <Box title="Customers — to receive" actions={<button className="box-link" onClick={() => nav('/customers')}>Customers</button>}>
+        <Box title="To receive from customers" actions={<button className="box-link" onClick={() => nav('/customers')}>Customers</button>}>
           <Sheet
-            rows={toReceive.slice(0, 6)}
+            rows={receivables.slice(0, 7)}
             onRowClick={(c) => nav(`/customers?open=${c.id}`)}
-            empty="Nobody owes anything"
+            empty="Nothing to receive"
             cols={[
-              { label: 'Customer', cell: (c) => c.name },
-              { label: 'Balance', num: true, cell: (c) => <span className="strong">{num(c.bal)}</span>, total: () => num(sumBal(toReceive)) },
-            ]}
-          />
-        </Box>
-
-        <Box title="Suppliers — to pay" actions={<button className="box-link" onClick={() => nav('/purchases?tab=suppliers')}>Suppliers</button>}>
-          <Sheet
-            rows={toPay.slice(0, 6)}
-            onRowClick={(s) => nav(`/purchases?supplier=${s.id}`)}
-            empty="Nothing to pay"
-            cols={[
-              { label: 'Supplier', cell: (s) => s.name },
-              { label: 'Remaining', num: true, cell: (s) => <span className="strong">{num(s.bal)}</span>, total: () => num(sumBal(toPay)) },
+              { label: 'Customer', cell: (c) => <span className="strong">{c.name}</span> },
+              { label: 'Balance', num: true, cell: (c) => <span className={c.bal > 0 ? 'text-danger strong' : 'strong'}>{num(c.bal)}</span>, total: () => num(totalReceivable) },
             ]}
           />
         </Box>
       </div>
 
-      {form === 'order' && <OrderForm onClose={() => setForm(null)} />}
-      {form === 'production' && <ProductionForm onClose={() => setForm(null)} />}
-      {form === 'stock' && <StockForm type="IN" onClose={() => setForm(null)} />}
-      {form === 'purchase' && <PurchaseForm onClose={() => setForm(null)} />}
-      {form === 'expense' && <ExpenseForm onClose={() => setForm(null)} />}
-      {form === 'payment' && <PaymentForm onClose={() => setForm(null)} />}
+      {form === 'in' && <StockInForm onClose={() => setForm(null)} />}
+      {form === 'out' && <StockOutForm onClose={() => setForm(null)} />}
+      {form === 'pay' && <EntryForm onClose={() => setForm(null)} />}
+      {form === 'item' && <ItemForm onClose={() => setForm(null)} />}
+      {form === 'rate' && <RateForm onClose={() => setForm(null)} />}
+      {form === 'adj' && <AdjustForm onClose={() => setForm(null)} />}
     </div>
   );
 }

@@ -1,12 +1,11 @@
-// Month-end Excel workbook (.xlsx) — the whole month's hisaab-kitaab in one tidy file.
+// Month-end Excel workbook (.xlsx) — one month of stock and company accounts in one tidy file.
 // Every sheet: title, month, a green header row, thin grid lines, totals with SUM formulas,
 // frozen header, filter buttons and print setup. Calculated columns are real Excel formulas
 // (with their values stored too), so the file still adds up if a number is changed in Excel.
 
 import ExcelJS from 'exceljs';
 import type { DB } from '../types';
-import { byId, expensesByCategory, monthHisab, purchaseAmount } from '../store/selectors';
-import { INVENTORY_CATEGORIES } from '../config';
+import { byId, companyAccounts, itemTitle, moveAmount, round2, stockLines, valueRate } from '../store/selectors';
 import { addDays, addMonths, fmtDate, fmtMonth, today } from './format';
 
 /* ---------- look ---------- */
@@ -214,7 +213,7 @@ class SheetWriter {
 export function exportFileName(db: DB, month: string) {
   const name = (db.settings.factoryName || 'Factory').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-');
   const [y, m] = month.split('-');
-  return `Hisaab-${y}-${m}-${fmtMonth(month).split(' ')[0]}_${name}.xlsx`;
+  return `Stock-${y}-${m}-${fmtMonth(month).split(' ')[0]}_${name}.xlsx`;
 }
 
 export async function buildMonthWorkbook(db: DB, month: string): Promise<ExcelJS.Workbook> {
@@ -224,482 +223,220 @@ export async function buildMonthWorkbook(db: DB, month: string): Promise<ExcelJS
   const next = `${addMonths(month, 1)}-01`;
   const end = addDays(next, -1);
   const inMonth = (d: string) => d >= start && d < next;
-  const upToEnd = (d: string) => d < next;
-  const exported = `Exported ${fmtDate(today())}`;
-  const sub = `${monthName}  ·  1 – ${Number(end.slice(8))} ${monthName.split(' ')[0]}  ·  ${exported}`;
+  const sub = `${monthName}  ·  1 – ${Number(end.slice(8))} ${monthName.split(' ')[0]}  ·  Exported ${fmtDate(today())}${db.settings.isSample ? '  ·  SAMPLE DATA' : ''}`;
   const footer = `${factory} — ${monthName}`;
 
-  const custs = byId(db.customers);
-  const sups = byId(db.suppliers);
+  const cats = byId(db.categories);
   const items = byId(db.items);
+  const companies = byId(db.companies);
   const machines = byId(db.machines);
-  const emp = byId(db.employees);
-  const orderById = byId(db.orders);
+  const catName = (iid: string) => cats.get(items.get(iid)?.categoryId ?? '')?.name ?? '';
+  const title = (iid: string) => {
+    const it = items.get(iid);
+    return it ? `${it.group ? `${it.group} · ` : ''}${itemTitle(it, cats.get(it.categoryId))}` : '?';
+  };
+  const sortedItems = [...db.items].sort((a, b) => (cats.get(a.categoryId)?.sort ?? 99) - (cats.get(b.categoryId)?.sort ?? 99) || title(a.id).localeCompare(title(b.id), undefined, { numeric: true }));
 
   const wb = new ExcelJS.Workbook();
   wb.creator = factory;
   wb.created = new Date();
-  wb.title = `${factory} — Hisaab ${monthName}`;
+  wb.title = `${factory} — Stock ${monthName}`;
   wb.calcProperties = { fullCalcOnLoad: true };
+  const sheet = (name: string, widths: number[], tab?: string) => new SheetWriter(wb.addWorksheet(name, { properties: { tabColor: tab ? { argb: tab } : undefined, defaultRowHeight: 18 } }), widths);
 
-  const sheet = (name: string, widths: number[], tab?: string) => {
-    const ws = wb.addWorksheet(name, { properties: { tabColor: tab ? { argb: tab } : undefined, defaultRowHeight: 18 } });
-    return new SheetWriter(ws, widths);
-  };
+  const summary = sheet('Summary', [36, 20, 46], GREEN);
 
-  // Sheets are created in tab order; the summary is filled last (it uses the other numbers).
-  const sum = sheet('Hisaab Summary', [38, 20, 44], GREEN);
-
-  /* ----- Orders ----- */
-  const later = new Map<string, number>();
-  for (const p of db.payments) if (p.orderId && upToEnd(p.date)) later.set(p.orderId, (later.get(p.orderId) || 0) + p.amount);
-  const orders = db.orders.filter((o) => inMonth(o.date)).sort((a, b) => a.date.localeCompare(b.date) || a.orderNo.localeCompare(b.orderNo));
+  /* ----- Stock statement ----- */
+  const open = stockLines(db, addDays(start, -1));
+  const close = stockLines(db, end);
+  const movesToEnd = { ...db, moves: db.moves.filter((m) => m.date <= end) };
+  const stockRows = sortedItems.map((i) => {
+    const a = open.get(i.id)!;
+    const b = close.get(i.id)!;
+    const rate = valueRate(movesToEnd, i).rate;
+    return { i, opening: a.balance, inQ: round2(b.in - a.in), outQ: round2(b.out - a.out), ret: round2(b.returned - a.returned), adj: round2(b.adjust - a.adjust), closing: b.balance, rate, low: !!i.minQty && b.balance <= i.minQty };
+  });
+  const stockValue = stockRows.filter((x) => x.i.active).reduce((s, x) => s + x.closing * x.rate, 0);
   {
-    const w = sheet('Orders', [11, 13, 26, 10, 15, 9, 11, 14, 13, 13, 14, 13, 15, 34]);
-    w.title(`${factory} — Orders`, sub);
+    const w = sheet('Stock', [11, 30, 8, 11, 10, 10, 11, 11, 11, 11, 14, 12, 9]);
+    w.title(`${factory} — Stock statement`, sub);
     w.table({
       cols: [
-        { header: 'Order No.' },
-        { header: 'Date', kind: 'date' },
-        { header: 'Customer' },
-        { header: 'Design' },
-        { header: 'Garment' },
-        { header: 'Qty', kind: 'qty', total: true },
-        { header: 'Rate (Rs)', kind: 'money' },
-        { header: 'Total (Rs)', kind: 'money', total: true },
-        { header: 'Advance (Rs)', kind: 'money', total: true },
-        { header: 'Paid later (Rs)', kind: 'money', total: true },
-        { header: 'Balance (Rs)', kind: 'money', total: true },
-        { header: 'Delivery', kind: 'date' },
-        { header: 'Status' },
-        { header: 'Notes' },
-      ],
-      rows: orders.map((o) => {
-        const cancelled = o.status === 'Cancelled';
-        const total = cancelled ? 0 : o.quantity * o.rate;
-        const pl = later.get(o.id) || 0;
-        return [
-          o.orderNo,
-          o.date,
-          custs.get(o.customerId)?.name ?? '',
-          o.designNo,
-          o.garment ?? '',
-          o.quantity,
-          o.rate,
-          { f: (r) => `IF(M${r}="Cancelled",0,F${r}*G${r})`, v: total },
-          o.advance || 0,
-          pl,
-          { f: (r) => `IF(M${r}="Cancelled",0,H${r}-I${r}-J${r})`, v: cancelled ? 0 : total - (o.advance || 0) - pl },
-          o.deliveryDate,
-          o.status,
-          o.notes ?? '',
-        ];
-      }),
-      empty: `No orders were booked in ${monthName}`,
-      filter: true,
-      freeze: true,
-    });
-    w.gap();
-    w.note('Total = Qty × Rate (cancelled orders count as 0).  Balance = Total − Advance − Paid later (payments received up to the end of the month).');
-    w.finish(footer);
-  }
-
-  /* ----- Production ----- */
-  const prod = db.production.filter((p) => inMonth(p.date)).sort((a, b) => a.date.localeCompare(b.date) || (machines.get(a.machineId)?.name ?? '').localeCompare(machines.get(b.machineId)?.name ?? '', undefined, { numeric: true }));
-  const pcs = prod.reduce((s, p) => s + p.quantity, 0);
-  {
-    const w = sheet('Production', [13, 16, 11, 26, 20, 13, 30]);
-    w.title(`${factory} — Production`, sub);
-    const t = w.table({
-      cols: [{ header: 'Date', kind: 'date' }, { header: 'Machine' }, { header: 'Design' }, { header: 'Customer' }, { header: 'Operator' }, { header: 'Produced', kind: 'qty', total: true }, { header: 'Notes' }],
-      rows: prod.map((p) => [p.date, machines.get(p.machineId)?.name ?? '', p.designNo, custs.get(orderById.get(p.orderId ?? '')?.customerId ?? '')?.name ?? '', p.operatorId ? emp.get(p.operatorId)?.name ?? '' : '', p.quantity, p.notes ?? '']),
-      empty: `No production was entered in ${monthName}`,
-      filter: true,
-      freeze: true,
-    });
-    if (prod.length) {
-      const range = (col: string) => `$${col}$${t.first}:$${col}$${t.last}`;
-      w.gap();
-      w.table({
-        title: 'Total by machine',
-        cols: [{ header: 'Machine' }, { header: 'Days worked', kind: 'int' }, { header: 'Entries', kind: 'int' }, { header: 'Produced', kind: 'qty', total: true }],
-        rows: db.machines.map((m) => {
-          const l = prod.filter((p) => p.machineId === m.id);
-          return [m.name, new Set(l.map((p) => p.date)).size, l.length, { f: (r) => `SUMIF(${range('B')},A${r},${range('F')})`, v: l.reduce((s, p) => s + p.quantity, 0) }];
-        }),
-      });
-      const ops = new Map<string, number>();
-      for (const p of prod) if (p.operatorId) ops.set(p.operatorId, (ops.get(p.operatorId) || 0) + p.quantity);
-      w.gap();
-      w.table({
-        title: 'Total by operator',
-        cols: [{ header: 'Operator' }, { header: 'Produced', kind: 'qty', total: true }],
-        rows: [...ops]
-          .sort((a, b) => b[1] - a[1])
-          .map(([id, qty]) => [emp.get(id)?.name ?? '', { f: (r: number) => `SUMIF(${range('E')},A${r},${range('F')})`, v: qty }]),
-      });
-    }
-    w.finish(footer);
-  }
-
-  /* ----- Stock (opening + IN − OUT = closing, at month end) ----- */
-  const cats = [...new Set([...INVENTORY_CATEGORIES, ...db.items.map((i) => i.category)])];
-  const stockRows = [...db.items]
-    .sort((a, b) => cats.indexOf(a.category) - cats.indexOf(b.category) || a.name.localeCompare(b.name) || a.code.localeCompare(b.code, undefined, { numeric: true }))
-    .map((i) => {
-      let opening = i.openingQty || 0;
-      let inQ = 0;
-      let outQ = 0;
-      for (const s of db.stock) {
-        if (s.itemId !== i.id) continue;
-        if (s.date < start) opening += s.type === 'IN' ? s.qty : -s.qty;
-        else if (s.date < next) s.type === 'IN' ? (inQ += s.qty) : (outQ += s.qty);
-      }
-      const closing = opening + inQ - outQ;
-      const low = !!i.minQty && i.minQty > 0 && closing <= i.minQty;
-      return { i, opening, inQ, outQ, closing, low };
-    });
-  const stockValue = stockRows.reduce((s, x) => s + x.closing * x.i.rate, 0);
-  {
-    const w = sheet('Stock', [11, 18, 15, 10, 9, 12, 11, 11, 12, 11, 15, 13, 10]);
-    w.title(`${factory} — Stock (end of ${monthName})`, sub);
-    w.table({
-      cols: [
-        { header: 'Category' },
-        { header: 'Item' },
-        { header: 'Type' },
-        { header: 'Code' },
-        { header: 'Unit' },
-        { header: 'Opening', kind: 'qty' },
-        { header: 'IN', kind: 'qty' },
-        { header: 'OUT', kind: 'qty' },
-        { header: 'Closing', kind: 'qty' },
-        { header: 'Rate (Rs)', kind: 'money' },
-        { header: 'Amount (Rs)', kind: 'money', total: true },
-        { header: 'Low stock at', kind: 'qty' },
-        { header: 'Status' },
+        { header: 'Category' }, { header: 'Item' }, { header: 'Unit' },
+        { header: 'Opening', kind: 'qty' }, { header: 'IN', kind: 'qty' }, { header: 'OUT', kind: 'qty' }, { header: 'Returned', kind: 'qty' }, { header: 'Adjusted', kind: 'qty' },
+        { header: 'Closing', kind: 'qty' }, { header: 'Rate (Rs)', kind: 'money' }, { header: 'Value (Rs)', kind: 'money', total: true }, { header: 'Low stock at', kind: 'qty' }, { header: 'Status' },
       ],
       rows: stockRows.map((x) => [
-        x.i.category,
-        x.i.name,
-        x.i.type,
-        x.i.code,
-        x.i.unit ?? '',
-        x.opening,
-        x.inQ,
-        x.outQ,
-        { f: (r) => `F${r}+G${r}-H${r}`, v: x.closing },
-        x.i.rate,
-        { f: (r) => `I${r}*J${r}`, v: x.closing * x.i.rate },
+        catName(x.i.id), title(x.i.id), x.i.unit ?? '', x.opening, x.inQ, x.outQ, x.ret, x.adj,
+        { f: (r) => `D${r}+E${r}-F${r}-G${r}+H${r}`, v: x.closing },
+        x.rate,
+        { f: (r) => `I${r}*J${r}`, v: round2(x.closing * x.rate) },
         x.i.minQty || null,
         { f: (r) => `IF(AND(L${r}>0,I${r}<=L${r}),"LOW","OK")`, v: x.low ? 'LOW' : 'OK' },
       ]),
       rowStyle: (k) => (stockRows[k].low ? { red: true } : undefined),
-      empty: 'No stock items',
       filter: true,
       freeze: true,
     });
     w.gap();
-    w.note('Opening = stock on 1st of the month.  Closing = Opening + IN − OUT.  Amount = Closing × Rate.  Rows in red are at or below their low-stock level.');
+    w.note('Opening (1st of month) + IN − OUT − Returned ± Adjusted = Closing (end of month).  Value = Closing × latest purchase rate up to month end (an estimate).');
     w.finish(footer);
   }
 
-  /* ----- Stock IN / OUT entries ----- */
+  /* ----- Stock IN ----- */
+  const ins = db.moves.filter((m) => (m.kind === 'IN' || m.kind === 'RETURN') && inMonth(m.date)).sort((a, b) => a.date.localeCompare(b.date));
   {
-    const moves = db.stock.filter((s) => inMonth(s.date)).sort((a, b) => a.date.localeCompare(b.date));
-    const w = sheet('Stock IN-OUT', [13, 11, 18, 15, 10, 11, 11, 42]);
-    w.title(`${factory} — Stock IN / OUT entries`, sub);
+    const w = sheet('Stock IN', [13, 9, 10, 16, 11, 30, 10, 11, 14, 26]);
+    w.title(`${factory} — Stock IN (material received)`, sub);
     w.table({
-      cols: [{ header: 'Date', kind: 'date' }, { header: 'Category' }, { header: 'Item' }, { header: 'Type' }, { header: 'Code' }, { header: 'IN', kind: 'qty' }, { header: 'OUT', kind: 'qty' }, { header: 'Detail' }],
-      rows: moves.map((s) => {
-        const it = items.get(s.itemId);
-        return [s.date, it?.category ?? '', it?.name ?? '', it?.type ?? '', it?.code ?? '', s.type === 'IN' ? s.qty : null, s.type === 'OUT' ? s.qty : null, s.note ?? (s.type === 'IN' ? 'Stock in' : 'Stock out')];
-      }),
-      empty: `No stock came in or went out in ${monthName}`,
-      filter: true,
-      freeze: true,
-    });
-    w.finish(footer);
-  }
-
-  /* ----- Purchases ----- */
-  {
-    const list = db.purchases.filter((p) => inMonth(p.date)).sort((a, b) => a.date.localeCompare(b.date));
-    const w = sheet('Purchases', [13, 24, 11, 22, 10, 10, 11, 14, 13, 14, 11, 26]);
-    w.title(`${factory} — Purchases`, sub);
-    w.table({
-      cols: [
-        { header: 'Date', kind: 'date' },
-        { header: 'Supplier' },
-        { header: 'Category' },
-        { header: 'Item' },
-        { header: 'Code' },
-        { header: 'Qty', kind: 'qty' },
-        { header: 'Rate (Rs)', kind: 'money' },
-        { header: 'Amount (Rs)', kind: 'money', total: true },
-        { header: 'Paid (Rs)', kind: 'money', total: true },
-        { header: 'Remaining (Rs)', kind: 'money', total: true },
-        { header: 'Bill No.' },
-        { header: 'Notes' },
-      ],
-      rows: list.map((p) => {
-        const it = items.get(p.itemId);
-        const amt = purchaseAmount(p);
-        return [p.date, sups.get(p.supplierId)?.name ?? '', it?.category ?? '', it ? `${it.name} ${it.type}` : '', it?.code ?? '', p.qty, p.rate, { f: (r) => `F${r}*G${r}`, v: amt }, p.paid || 0, { f: (r) => `H${r}-I${r}`, v: amt - (p.paid || 0) }, p.billNo ?? '', p.notes ?? ''];
-      }),
-      empty: `No purchases in ${monthName}`,
+      cols: [{ header: 'Date', kind: 'date' }, { header: 'Type' }, { header: 'Bill' }, { header: 'Company' }, { header: 'Category' }, { header: 'Item' }, { header: 'Qty', kind: 'qty' }, { header: 'Rate (Rs)', kind: 'money' }, { header: 'Amount (Rs)', kind: 'money', total: true }, { header: 'Notes' }],
+      rows: ins.map((m) => [m.date, m.kind, m.billNo ?? '', companies.get(m.companyId ?? '')?.name ?? '', catName(m.itemId), title(m.itemId), m.qty, m.rate ?? 0, { f: (r) => `IF(B${r}="RETURN",-1,1)*G${r}*H${r}`, v: m.kind === 'IN' ? moveAmount(m) : -moveAmount(m) }, m.note ?? '']),
+      empty: `Nothing received in ${monthName}`,
       filter: true,
       freeze: true,
     });
     w.gap();
-    w.note('Amount = Qty × Rate.  Remaining = Amount − Paid (paid at the time of purchase; later payments are on the Suppliers sheet).');
+    w.note('Amount = Qty × Rate (returns to a company are negative). Each line is also a CREDIT (or DEBIT for returns) in that company’s ledger.');
     w.finish(footer);
   }
 
-  /* ----- Customers: opening balance + billed − received = closing balance ----- */
-  let toReceive = 0;
+  /* ----- Stock OUT ----- */
+  const outs = db.moves.filter((m) => m.kind === 'OUT' && inMonth(m.date)).sort((a, b) => a.date.localeCompare(b.date));
   {
-    const rows = db.customers
+    const w = sheet('Stock OUT', [13, 11, 11, 30, 8, 10, 30]);
+    w.title(`${factory} — Stock OUT (material issued to machines)`, sub);
+    w.table({
+      cols: [{ header: 'Date', kind: 'date' }, { header: 'Machine' }, { header: 'Category' }, { header: 'Item' }, { header: 'Unit' }, { header: 'Qty', kind: 'qty' }, { header: 'Notes' }],
+      rows: outs.map((m) => [m.date, machines.get(m.machineId ?? '')?.name ?? '', catName(m.itemId), title(m.itemId), items.get(m.itemId)?.unit ?? '', m.qty, m.note ?? '']),
+      empty: `Nothing issued in ${monthName}`,
+      filter: true,
+      freeze: true,
+    });
+    w.finish(footer);
+  }
+
+  /* ----- Machine usage (like the ZARI sheet: one column per machine) ----- */
+  {
+    const ms = db.machines.filter((m) => m.active || outs.some((o) => o.machineId === m.id));
+    const ids = [...new Set(outs.map((o) => o.itemId))].sort((a, b) => catName(a).localeCompare(catName(b)) || title(a).localeCompare(title(b), undefined, { numeric: true }));
+    const n = ms.length;
+    const w = sheet('Machine Usage', [11, 30, 8, ...ms.map(() => 10), 11]);
+    w.title(`${factory} — Machine-wise material usage`, sub);
+    w.table({
+      cols: [{ header: 'Category' }, { header: 'Item' }, { header: 'Unit' }, ...ms.map((m) => ({ header: m.name, kind: 'qty' as const })), { header: 'Total', kind: 'qty' as const }],
+      rows: ids.map((iid) => {
+        const per = ms.map((m) => round2(outs.filter((o) => o.itemId === iid && o.machineId === m.id).reduce((s, o) => s + o.qty, 0)));
+        return [catName(iid), title(iid), items.get(iid)?.unit ?? '', ...per.map((v) => v || null), { f: (r: number) => `SUM(D${r}:${colLetter(3 + n)}${r})`, v: round2(per.reduce((s, v) => s + v, 0)) }];
+      }),
+      empty: `No material issued in ${monthName}`,
+      filter: true,
+      freeze: true,
+    });
+    w.gap();
+    w.note('Quantities are in each item’s own unit, so totals are per item.');
+    w.finish(footer);
+  }
+
+  /* ----- Companies: opening + purchases − returns/other − payments = payable ----- */
+  const before = companyAccounts({ ...db, moves: db.moves.filter((m) => m.date < start), entries: db.entries.filter((e) => e.date < start) });
+  const until = companyAccounts({ ...db, moves: db.moves.filter((m) => m.date < next), entries: db.entries.filter((e) => e.date < next) });
+  let payable = 0;
+  {
+    const rows = [...db.companies]
       .map((c) => {
-        let opening = 0;
-        let billed = 0;
-        let received = 0;
-        for (const o of db.orders) {
-          if (o.customerId !== c.id || o.status === 'Cancelled') continue;
-          const amt = o.quantity * o.rate;
-          if (o.date < start) opening += amt - (o.advance || 0);
-          else if (o.date < next) {
-            billed += amt;
-            received += o.advance || 0;
-          }
-        }
-        for (const p of db.payments) {
-          if (p.customerId !== c.id) continue;
-          if (p.date < start) opening -= p.amount;
-          else if (p.date < next) received += p.amount;
-        }
-        return { c, opening, billed, received, closing: opening + billed - received };
+        const a = before.get(c.id)!;
+        const b = until.get(c.id)!;
+        const credit = round2(b.purchases + b.adjustCredit - a.purchases - a.adjustCredit);
+        const pays = round2(b.payments - a.payments);
+        const other = round2(b.returns + b.adjustDebit - a.returns - a.adjustDebit);
+        return { c, opening: a.balance, credit, other, pays, closing: b.balance };
       })
-      .filter((x) => x.opening || x.billed || x.received)
-      .sort((a, b) => b.closing - a.closing);
-    toReceive = rows.reduce((s, x) => s + Math.max(0, x.closing), 0);
-    const pays = [
-      ...db.orders.filter((o) => inMonth(o.date) && o.status !== 'Cancelled' && o.advance).map((o) => ({ date: o.date, customer: custs.get(o.customerId)?.name ?? '', order: o.orderNo, kind: 'Advance', amount: o.advance })),
-      ...db.payments.filter((p) => inMonth(p.date)).map((p) => ({ date: p.date, customer: custs.get(p.customerId)?.name ?? '', order: p.orderId ? orderById.get(p.orderId)?.orderNo ?? '' : '', kind: p.note ? `Payment (${p.note})` : 'Payment', amount: p.amount })),
-    ].sort((a, b) => a.date.localeCompare(b.date));
-
-    const w = sheet('Customers', [28, 16, 14, 18, 18, 18, 18]);
-    w.title(`${factory} — Customer balances`, sub);
+      .filter((x) => x.opening || x.credit || x.other || x.pays)
+      .sort((x, y) => y.closing - x.closing);
+    payable = rows.reduce((s, x) => s + Math.max(0, x.closing), 0);
+    const w = sheet('Companies', [22, 17, 19, 19, 17, 17]);
+    w.title(`${factory} — Company balances`, sub);
     w.table({
-      cols: [
-        { header: 'Customer' },
-        { header: 'Phone' },
-        { header: 'City' },
-        { header: 'Opening balance (Rs)', kind: 'money', total: true },
-        { header: `Billed in ${monthName.split(' ')[0]} (Rs)`, kind: 'money', total: true },
-        { header: `Received in ${monthName.split(' ')[0]} (Rs)`, kind: 'money', total: true },
-        { header: 'Closing balance (Rs)', kind: 'money', total: true },
-      ],
-      rows: rows.map((x) => [x.c.name, x.c.phone ?? '', x.c.city ?? '', x.opening, x.billed, x.received, { f: (r) => `D${r}+E${r}-F${r}`, v: x.closing }]),
-      empty: 'No customer activity',
+      cols: [{ header: 'Company' }, { header: 'Opening (Rs)', kind: 'money', total: true }, { header: 'Purchases / credit (Rs)', kind: 'money', total: true }, { header: 'Returns / other debit (Rs)', kind: 'money', total: true }, { header: 'Payments (Rs)', kind: 'money', total: true }, { header: 'Payable (Rs)', kind: 'money', total: true }],
+      rows: rows.map((x) => [x.c.name, x.opening, x.credit, x.other, x.pays, { f: (r) => `B${r}+C${r}-D${r}-E${r}`, v: x.closing }]),
+      empty: 'No company activity',
       filter: true,
       freeze: true,
     });
     w.gap();
-    w.table({
-      title: `Money received in ${monthName}`,
-      cols: [{ header: 'Date', kind: 'date' }, { header: 'Customer' }, { header: 'Order No.' }, { header: 'Type' }, { header: 'Amount (Rs)', kind: 'money', total: true }],
-      rows: pays.map((p) => [p.date, p.customer, p.order, p.kind, p.amount]),
-      empty: `No money received in ${monthName}`,
-    });
-    w.gap();
-    w.note('Closing balance = Opening balance + Billed − Received.  A positive balance is money the customer still has to pay.');
+    w.note('Payable = Opening (balance on the 1st) + Purchases − Returns / other debit − Payments.');
     w.finish(footer);
   }
 
-  /* ----- Suppliers: opening + purchases − paid = closing ----- */
-  let toPay = 0;
+  /* ----- Company ledger lines of the month ----- */
   {
-    const rows = db.suppliers
-      .map((s) => {
-        let opening = 0;
-        let bought = 0;
-        let paid = 0;
-        for (const p of db.purchases) {
-          if (p.supplierId !== s.id) continue;
-          if (p.date < start) opening += purchaseAmount(p) - (p.paid || 0);
-          else if (p.date < next) {
-            bought += purchaseAmount(p);
-            paid += p.paid || 0;
-          }
-        }
-        for (const p of db.supplierPayments) {
-          if (p.supplierId !== s.id) continue;
-          if (p.date < start) opening -= p.amount;
-          else if (p.date < next) paid += p.amount;
-        }
-        return { s, opening, bought, paid, closing: opening + bought - paid };
-      })
-      .filter((x) => x.opening || x.bought || x.paid)
-      .sort((a, b) => b.closing - a.closing);
-    toPay = rows.reduce((s, x) => s + Math.max(0, x.closing), 0);
-    const pays = [
-      ...db.purchases.filter((p) => inMonth(p.date) && p.paid).map((p) => {
-        const it = items.get(p.itemId);
-        return { date: p.date, supplier: sups.get(p.supplierId)?.name ?? '', detail: `Paid with purchase — ${it ? `${it.name} ${it.type}` : ''}`, amount: p.paid };
-      }),
-      ...db.supplierPayments.filter((p) => inMonth(p.date)).map((p) => ({ date: p.date, supplier: sups.get(p.supplierId)?.name ?? '', detail: p.note ? `Payment (${p.note})` : 'Payment', amount: p.amount })),
-    ].sort((a, b) => a.date.localeCompare(b.date));
-
-    const w = sheet('Suppliers', [28, 16, 14, 18, 18, 18, 18]);
-    w.title(`${factory} — Supplier balances`, sub);
+    type L = { company: string; date: string; bill: string; desc: string; item: string; qty: number | null; rate: number | null; credit: number; debit: number };
+    const lines: L[] = [
+      ...ins.map((m) => ({ company: companies.get(m.companyId ?? '')?.name ?? '', date: m.date, bill: m.billNo ?? '', desc: m.kind === 'IN' ? 'Material received' : 'RETURN', item: `${catName(m.itemId)} · ${title(m.itemId)}`, qty: m.qty, rate: m.rate ?? 0, credit: m.kind === 'IN' ? moveAmount(m) : 0, debit: m.kind === 'RETURN' ? moveAmount(m) : 0 })),
+      ...db.entries.filter((e) => inMonth(e.date)).map((e) => ({ company: companies.get(e.companyId)?.name ?? '', date: e.date, bill: e.reference ?? '', desc: e.kind === 'PAYMENT' ? (e.method || 'PAY').toUpperCase() : `ADJUSTMENT${e.note ? ` — ${e.note}` : ''}`, item: '', qty: null, rate: null, credit: e.side === 'CREDIT' ? e.amount : 0, debit: e.side === 'DEBIT' ? e.amount : 0 })),
+    ].sort((a, b) => a.company.localeCompare(b.company) || a.date.localeCompare(b.date));
+    const w = sheet('Company Ledger', [16, 13, 11, 22, 30, 9, 11, 14, 14]);
+    w.title(`${factory} — Company ledger entries`, sub);
     w.table({
-      cols: [
-        { header: 'Supplier' },
-        { header: 'Phone' },
-        { header: 'City' },
-        { header: 'Opening balance (Rs)', kind: 'money', total: true },
-        { header: `Purchases in ${monthName.split(' ')[0]} (Rs)`, kind: 'money', total: true },
-        { header: `Paid in ${monthName.split(' ')[0]} (Rs)`, kind: 'money', total: true },
-        { header: 'Remaining (Rs)', kind: 'money', total: true },
-      ],
-      rows: rows.map((x) => [x.s.name, x.s.phone ?? '', x.s.city ?? '', x.opening, x.bought, x.paid, { f: (r) => `D${r}+E${r}-F${r}`, v: x.closing }]),
-      empty: 'No supplier activity',
+      cols: [{ header: 'Company' }, { header: 'Date', kind: 'date' }, { header: 'Bill / Ref' }, { header: 'Description' }, { header: 'Item / Code' }, { header: 'Qty', kind: 'qty' }, { header: 'Rate (Rs)', kind: 'money' }, { header: 'Credit (Rs)', kind: 'money', total: true }, { header: 'Debit (Rs)', kind: 'money', total: true }],
+      rows: lines.map((l) => [l.company, l.date, l.bill, l.desc, l.item, l.qty, l.rate, l.credit || null, l.debit || null]),
+      empty: `No ledger entries in ${monthName}`,
       filter: true,
       freeze: true,
     });
-    w.gap();
-    w.table({
-      title: `Money paid to suppliers in ${monthName}`,
-      cols: [{ header: 'Date', kind: 'date' }, { header: 'Supplier' }, { header: 'Detail' }, { header: 'Amount (Rs)', kind: 'money', total: true }],
-      rows: pays.map((p) => [p.date, p.supplier, p.detail, p.amount]),
-      empty: `No payments to suppliers in ${monthName}`,
-    });
-    w.gap();
-    w.note('Remaining = Opening balance + Purchases − Paid.  This is the amount still owed to the supplier.');
     w.finish(footer);
   }
 
-  /* ----- Salaries ----- */
+  /* ----- Rate list (rates effective up to month end) ----- */
   {
-    const list = db.salaries.filter((s) => s.month === month).sort((a, b) => (emp.get(a.employeeId)?.name ?? '').localeCompare(emp.get(b.employeeId)?.name ?? ''));
-    const w = sheet('Salaries', [24, 18, 16, 12, 12, 12, 15, 9, 28]);
-    w.title(`${factory} — Salaries`, sub);
+    const rates = db.rates
+      .filter((r) => r.effectiveDate <= end)
+      .sort((a, b) => catName(a.itemId).localeCompare(catName(b.itemId)) || title(a.itemId).localeCompare(title(b.itemId), undefined, { numeric: true }) || a.effectiveDate.localeCompare(b.effectiveDate));
+    const w = sheet('Rate List', [11, 30, 16, 8, 14, 12, 26]);
+    w.title(`${factory} — Rate list (with history)`, sub);
     w.table({
-      cols: [
-        { header: 'Employee' },
-        { header: 'Designation' },
-        { header: 'Monthly salary (Rs)', kind: 'money', total: true },
-        { header: 'Bonus (Rs)', kind: 'money', total: true },
-        { header: 'Advance (Rs)', kind: 'money', total: true },
-        { header: 'Deduction (Rs)', kind: 'money', total: true },
-        { header: 'Payable (Rs)', kind: 'money', total: true },
-        { header: 'Paid' },
-        { header: 'Note' },
-      ],
-      rows: list.map((s) => [
-        emp.get(s.employeeId)?.name ?? '',
-        emp.get(s.employeeId)?.designation ?? '',
-        s.salary,
-        s.bonus || 0,
-        s.advance || 0,
-        s.deduction || 0,
-        { f: (r) => `C${r}+D${r}-E${r}-F${r}`, v: (s.salary || 0) + (s.bonus || 0) - (s.advance || 0) - (s.deduction || 0) },
-        s.paid ? 'Yes' : 'No',
-        s.note ?? '',
-      ]),
-      empty: `The salary sheet for ${monthName} was not made in the software`,
+      cols: [{ header: 'Category' }, { header: 'Item' }, { header: 'Company' }, { header: 'GAZ' }, { header: 'From date', kind: 'date' }, { header: 'Rate (Rs)', kind: 'money' }, { header: 'Notes' }],
+      rows: rates.map((r) => [catName(r.itemId), title(r.itemId), companies.get(r.companyId ?? '')?.name ?? 'Any', r.gaz ?? '', r.effectiveDate, r.rate, r.note ?? '']),
+      empty: 'No rates',
       filter: true,
       freeze: true,
     });
-    w.gap();
-    w.note('Payable = Monthly salary + Bonus − Advance − Deduction.');
     w.finish(footer);
   }
 
-  /* ----- Expenses ----- */
+  /* ----- Summary (first tab) ----- */
   {
-    const list = db.expenses.filter((e) => inMonth(e.date)).sort((a, b) => a.date.localeCompare(b.date));
-    const w = sheet('Expenses', [13, 34, 22, 15, 34]);
-    w.title(`${factory} — Expenses`, sub);
-    const t = w.table({
-      cols: [{ header: 'Date', kind: 'date' }, { header: 'Expense' }, { header: 'Category' }, { header: 'Amount (Rs)', kind: 'money', total: true }, { header: 'Notes' }],
-      rows: list.map((e) => [e.date, e.title, e.category, e.amount, e.notes ?? '']),
-      empty: `No expenses in ${monthName}`,
-      filter: true,
-      freeze: true,
-    });
-    if (list.length) {
-      w.gap();
-      // B:C so the category column lines up under "Category"
-      const cats2 = expensesByCategory(db, month);
-      w.table({
-        title: 'Total by category',
-        cols: [{ header: 'Category' }, { header: 'Amount (Rs)', kind: 'money', total: true }],
-        rows: cats2.map((c) => [c.category, { f: (r: number) => `SUMIF($C$${t.first}:$C$${t.last},A${r},$D$${t.first}:$D$${t.last})`, v: c.amount }]),
-      });
-    }
-    w.finish(footer);
-  }
-
-  /* ----- Hisaab Summary (first tab) ----- */
-  {
-    const h = monthHisab(db, month);
-    const w = sum;
-    w.title(`${factory} — Monthly Hisaab`, sub);
-    const t = w.table({
-      title: `Hisaab for ${monthName}`,
-      cols: [{ header: 'Detail' }, { header: 'Amount (Rs)', kind: 'money' }, { header: 'Note' }],
-      rows: [
-        ['Sales (orders booked)', h.sales, `${h.orders} orders — see Orders sheet`],
-        ['Money received', h.received, 'Advances + later payments — see Customers sheet'],
-        ['Material purchases', h.purchases, 'See Purchases sheet'],
-        ['Salaries', h.salaries, h.salarySheet ? 'Salary + Bonus − Deduction — see Salaries sheet' : 'Salary sheet not made for this month'],
-        ['Other expenses', h.expenses, 'See Expenses sheet'],
-        ['Total spending', { f: (r) => `B${r - 3}+B${r - 2}+B${r - 1}`, v: h.spending }, 'Purchases + Salaries + Other expenses'],
-        [h.profit < 0 ? 'Loss' : 'Profit', { f: (r) => `B${r - 6}-B${r - 1}`, v: h.profit }, 'Sales − Total spending'],
-      ],
-    });
-    // highlight the two result lines
-    for (const r of [t.last - 1, t.last]) {
-      for (let c = 1; c <= 3; c++) {
-        const cell = w.ws.getCell(r, c);
-        cell.font = { name: FONT, size: c === 3 ? 9 : 11, bold: c !== 3, color: c === 3 ? { argb: GREY_TEXT } : r === t.last && h.profit < 0 ? { argb: RED } : undefined };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN_SOFT } };
-      }
-      w.ws.getRow(r).height = 22;
-    }
-    w.ws.getCell(t.last, 2).border = { top: { style: 'medium', color: { argb: GREEN } }, bottom: { style: 'double', color: { argb: GREEN } }, left: thin(), right: thin() };
-    // notes in column C are small and grey
-    for (let r = t.first; r < t.last - 1; r++) w.ws.getCell(r, 3).font = { name: FONT, size: 9, color: { argb: GREY_TEXT } };
-
-    w.gap();
+    const w = summary;
+    w.title(`${factory} — Stock summary`, sub);
     w.table({
-      title: 'Month at a glance',
+      title: `${monthName} at a glance`,
       cols: [{ header: 'Detail' }, { header: 'Value', kind: 'money' }, { header: 'Note' }],
       rows: [
-        ['Orders booked', h.orders, 'Number of orders'],
-        ['Pieces produced', pcs, 'From the Production sheet'],
-        ['Stock value at month end (Rs)', Math.round(stockValue), 'Closing stock × rate — see Stock sheet'],
-        ['To receive from customers (Rs)', toReceive, 'Customer balances at month end'],
-        ['To pay suppliers (Rs)', toPay, 'Supplier balances at month end'],
+        ['Stock items', sortedItems.filter((i) => i.active).length, 'Items in use'],
+        ['Material received (Rs)', round2(ins.reduce((s, m) => s + (m.kind === 'IN' ? moveAmount(m) : -moveAmount(m)), 0)), `${ins.length} Stock IN / return lines — see Stock IN`],
+        ['Material issued (entries)', outs.length, 'See Stock OUT and Machine Usage'],
+        ['Stock value at month end (Rs)', round2(stockValue), 'Estimate: closing × latest purchase rate — see Stock'],
+        ['Low stock items at month end', stockRows.filter((x) => x.low && x.i.active).length, 'Marked LOW on the Stock tab'],
+        ['Paid to companies (Rs)', round2(db.entries.filter((e) => e.kind === 'PAYMENT' && inMonth(e.date)).reduce((s, e) => s + e.amount, 0)), 'See Company Ledger'],
+        ['Payable to companies at month end (Rs)', round2(payable), 'See Companies'],
       ],
     });
     w.gap();
-    const cats2 = expensesByCategory(db, month);
     w.table({
-      title: 'Expenses by category',
-      cols: [{ header: 'Category' }, { header: 'Amount (Rs)', kind: 'money', total: true }, { header: 'Share' }],
-      rows: cats2.map((c) => [c.category, c.amount, h.expenses ? `${Math.round((c.amount / h.expenses) * 100)}%` : '']),
-      empty: 'No expenses',
+      title: 'Category-wise stock at month end',
+      cols: [{ header: 'Category' }, { header: 'Value (Rs)', kind: 'money', total: true }, { header: 'Items' }],
+      rows: [...db.categories]
+        .sort((a, b) => a.sort - b.sort)
+        .map((c) => {
+          const l = stockRows.filter((x) => x.i.categoryId === c.id && x.i.active);
+          return [c.name, round2(l.reduce((s, x) => s + x.closing * x.rate, 0)), `${l.length} items${l.some((x) => x.low) ? ` · ${l.filter((x) => x.low).length} low` : ''}`];
+        }),
     });
-    w.gap();
-    w.note('How the hisaab is worked out (simple rules, same as in the software):');
-    w.note('•  Sales = value of orders booked in the month (by order date). Cancelled orders are not counted.');
-    w.note('•  Spending = material purchases (full amount, in the month bought) + salaries from the salary sheet + other expenses.');
-    w.note('•  Profit / Loss = Sales − Spending.');
+    if (db.settings.isSample) {
+      w.gap();
+      w.note('NOTE: this file was made from SAMPLE data, not the factory’s real records.');
+    }
     w.finish(footer);
-    w.ws.views = [{ showGridLines: false }];
   }
 
   return wb;

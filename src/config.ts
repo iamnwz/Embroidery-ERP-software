@@ -1,15 +1,27 @@
-// Lists used across the app. Change them here after talking to the owner.
+// Lists used across the app. Categories and machines are managed inside the app (Settings / Machines).
 
-import type { OrderStatus } from './types';
+import type { FieldKey } from './types';
 
 export const CURRENCY = 'Rs';
 
-export const ORDER_STATUSES: OrderStatus[] = ['Pending', 'Designing', 'In Production', 'Completed', 'Delivered', 'Cancelled'];
+/** Labels for the flexible item fields */
+export const FIELD_LABELS: Record<FieldKey, string> = {
+  group: 'Group',
+  name: 'Item',
+  size: 'Size',
+  type: 'Type',
+  code: 'Code',
+  description: 'Description',
+  gaz: 'GAZ',
+};
+export const ALL_FIELDS: FieldKey[] = ['group', 'name', 'size', 'type', 'code', 'description', 'gaz'];
 
-export const GARMENTS = ['Lehenga', 'Sari', 'Sharara', 'Gharara', 'Frock', 'Maxi / Gown', 'Kameez', 'Kurti', 'Dupatta', 'Other'];
+export const PAYMENT_METHODS = ['Cash', 'Online', 'Cheque', 'Bank'];
 
-export const INVENTORY_CATEGORIES = ['SEQ', 'ZARI', 'THREAD', 'FABRIC', 'PARTS'];
+export const UNITS = ['Pcs', 'Kg', 'Gram', 'Cone', 'Roll', 'Packet', 'Meter', 'Gaz', 'Box', 'Dozen'];
 
-export const DESIGNATIONS = ['Designer', 'Operator', 'Helper', 'Supervisor', 'Finisher', 'Store Keeper', 'Accountant'];
+/** Suggestions for the expense category (any other text can be typed) */
+export const EXPENSE_CATEGORIES = ['Diesel / Generator', 'Electricity', 'Machine Repair', 'Transport', 'Rent', 'Tea / Food', 'Other'];
 
-export const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Diesel / Generator', 'Machine Repair', 'Transport', 'Tea / Food', 'Other'];
+/** Suggestions for the garment type of an order (any other text can be typed) */
+export const GARMENTS = ['Shirt', 'Kameez front', 'Kurti', 'Dupatta', 'Lehenga panel', 'Sleeves', 'Neckline', 'Daman', 'Shalwar', 'Front + back'];

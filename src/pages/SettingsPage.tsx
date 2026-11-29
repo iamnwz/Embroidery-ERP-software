@@ -1,62 +1,79 @@
 import { useRef, useState } from 'react';
-import { Download, Upload, RotateCcw, Eraser } from 'lucide-react';
-import { Box, Field, PageHeader, confirmAction } from '../components/ui';
+import { Download, Upload, RotateCcw, Eraser, Plus } from 'lucide-react';
+import { Box, Field, Modal, FormButtons, PageHeader, confirmAction } from '../components/ui';
 import { MonthExportButton } from '../components/MonthExport';
 import { notify } from '../components/ui/toast';
 import { getDB, useStore } from '../store/store';
+import { ALL_FIELDS, FIELD_LABELS } from '../config';
 import { downloadBlob } from '../lib/files';
-import { today } from '../lib/format';
-import type { DB } from '../types';
+import { today, uid } from '../lib/format';
+import type { Category, DB, FieldKey } from '../types';
 
 export default function SettingsPage() {
   const db = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(db.settings.factoryName);
+  const [cat, setCat] = useState<Category | 'new' | null>(null);
 
   const exportBackup = () => {
-    downloadBlob(`factory-backup-${today()}.json`, new Blob([JSON.stringify(getDB(), null, 2)], { type: 'application/json' }));
+    downloadBlob(`stock-backup-${today()}.json`, new Blob([JSON.stringify(getDB(), null, 2)], { type: 'application/json' }));
     notify('Backup file downloaded');
   };
-
   const importBackup = async (file?: File) => {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text()) as DB;
-      if (!data || !Array.isArray(data.orders) || !Array.isArray(data.items)) throw new Error('bad');
-      if (!(await confirmAction('This will replace all current records with the backup file. Continue?', 'Restore'))) return;
+      if (!data || !Array.isArray(data.items) || !Array.isArray(data.moves)) throw new Error('bad');
+      if (!(await confirmAction('This will replace all stock records with the backup file. Continue?', 'Restore'))) return;
       db.importData(data);
       setName(data.settings?.factoryName ?? name);
       notify('Backup restored');
     } catch {
-      notify('This file is not a valid backup', 'error');
+      notify('This file is not a valid backup of this version', 'error');
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
   };
+  const itemsIn = (c: Category) => db.items.filter((i) => i.categoryId === c.id).length;
 
   return (
     <>
       <PageHeader title="Settings & backup" />
-      <div className="stack" style={{ maxWidth: 640 }}>
+      <div className="stack" style={{ maxWidth: 760 }}>
         <Box title="Factory name">
           <div style={{ padding: 16 }} className="row">
-            <Field label="Name shown in the menu and on reports">
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 320 }} />
+            <Field label="Shown in the menu and on reports">
+              <input className="input" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 340 }} />
             </Field>
             <button className="btn btn-primary" style={{ alignSelf: 'flex-end' }} onClick={() => { db.updateSettings({ factoryName: name }); notify('Saved'); }}>Save</button>
           </div>
         </Box>
-        <Box title="Month-end Excel file">
-          <div style={{ padding: 16 }} className="stack">
-            <p className="muted" style={{ margin: 0 }}>At the end of every month, download that month’s complete hisaab (summary, orders, production, stock, purchases, customers, suppliers, salaries, expenses) as one Excel file and keep it on your computer.</p>
-            <div className="row">
-              <MonthExportButton primary label="Download month-end Excel" />
+
+        <Box title="Material categories" actions={<button className="btn btn-sm" onClick={() => setCat('new')}><Plus size={14} /> Add category</button>}>
+          <div style={{ padding: '6px 16px 14px' }}>
+            <p className="muted small" style={{ margin: '6px 0 10px' }}>Each category decides which details its items have (for example SEQ: Size, Type, Code). Add new categories here at any time.</p>
+            <div className="cat-list">
+              {[...db.categories].sort((a, b) => a.sort - b.sort).map((c) => (
+                <button key={c.id} className="cat-row" onClick={() => setCat(c)}>
+                  <b>{c.name}</b>
+                  <span className="muted">{c.fields.map((f) => FIELD_LABELS[f]).join(' · ')}{c.groups.length ? ` — groups: ${c.groups.join(', ')}` : ''}</span>
+                  <span className="muted small">{itemsIn(c)} items</span>
+                </button>
+              ))}
             </div>
           </div>
         </Box>
+
+        <Box title="Month-end Excel file">
+          <div style={{ padding: 16 }} className="stack">
+            <p className="muted" style={{ margin: 0 }}>Download one month’s stock statement, Stock IN / OUT, machine usage, company balances, payments and rate list as one Excel file to keep on your computer.</p>
+            <div className="row"><MonthExportButton primary label="Download month-end Excel" /></div>
+          </div>
+        </Box>
+
         <Box title="Backup">
           <div style={{ padding: 16 }} className="stack">
-            <p className="muted" style={{ margin: 0 }}>All records are saved online in your database, so you can log in from any computer and see the same data. A backup file is an extra copy you can keep on your own computer.</p>
+            <p className="muted" style={{ margin: 0 }}>All records are saved online in your database. A backup file is an extra copy you can keep on your own computer.</p>
             <div className="row">
               <button className="btn" onClick={exportBackup}><Download size={16} /> Download backup</button>
               <button className="btn" onClick={() => fileRef.current?.click()}><Upload size={16} /> Restore from backup</button>
@@ -64,16 +81,94 @@ export default function SettingsPage() {
             </div>
           </div>
         </Box>
-        <Box title="Demo data">
+
+        <Box title="Sample data">
           <div style={{ padding: 16 }} className="stack">
-            <p className="muted" style={{ margin: 0 }}>The software currently has sample records. When you are ready to enter real records, clear everything.</p>
+            <p className="muted" style={{ margin: 0 }}>
+              {db.settings.isSample
+                ? 'The records now in the software are SAMPLE data (made-up quantities, rates and balances). Clear them before entering your real opening stock, company and customer balances, orders, employee records and expenses. Categories and machines are kept.'
+                : 'You are working with your own records.'}
+            </p>
             <div className="row">
-              <button className="btn" onClick={async () => { if (await confirmAction('Replace all records in the database with fresh sample data? Your current records will be deleted.', 'Reset')) { db.resetDemo(); setName(useStore.getState().settings.factoryName); notify('Sample data restored'); } }}><RotateCcw size={16} /> Reset sample data</button>
-              <button className="btn btn-danger" onClick={async () => { if (await confirmAction('Delete ALL records from the database (orders, stock, employees, everything)? This cannot be undone. Download a backup first if you may need them.', 'Delete everything')) { db.clearAll(); notify('All records cleared'); } }}><Eraser size={16} /> Clear all data</button>
+              <button
+                className="btn btn-danger"
+                onClick={async () => {
+                  if (await confirmAction('Delete all items, stock entries, companies, rates, customers, orders, production, payments, employees, stitch records, attendance and expenses? Categories and machines are kept. Download a backup first if you may need anything.', 'Clear')) {
+                    db.clearSample();
+                    notify('Cleared — you can now enter your real records');
+                  }
+                }}
+              >
+                <Eraser size={16} /> {db.settings.isSample ? 'Clear sample data' : 'Clear all records'}
+              </button>
+              <button
+                className="btn"
+                onClick={async () => {
+                  if (await confirmAction('Replace ALL stock records with sample data? Your current stock records will be deleted.', 'Load sample data')) {
+                    db.resetDemo();
+                    notify('Sample data loaded');
+                  }
+                }}
+              >
+                <RotateCcw size={16} /> Load sample data
+              </button>
             </div>
           </div>
         </Box>
       </div>
+      {cat && <CategoryForm category={cat === 'new' ? undefined : cat} onClose={() => setCat(null)} />}
     </>
+  );
+}
+
+function CategoryForm({ category, onClose }: { category?: Category; onClose: () => void }) {
+  const db = useStore();
+  const [f, setF] = useState({ name: category?.name ?? '', fields: category?.fields ?? (['name', 'description'] as FieldKey[]), groups: (category?.groups ?? []).join(', '), unit: category?.unit ?? '' });
+  const toggle = (k: FieldKey) => setF((x) => ({ ...x, fields: x.fields.includes(k) ? x.fields.filter((y) => y !== k) : ALL_FIELDS.filter((y) => y === k || x.fields.includes(y)) }));
+  const save = () => {
+    if (!f.name.trim()) return notify('Please enter the category name', 'error');
+    if (!f.fields.some((k) => k !== 'gaz' && k !== 'group')) return notify('Tick at least one of Item, Size, Type, Code or Description', 'error');
+    if (db.categories.some((c) => c.id !== category?.id && c.name.trim().toLowerCase() === f.name.trim().toLowerCase())) return notify('This category already exists', 'error');
+    const groups = f.groups.split(',').map((g) => g.trim()).filter(Boolean);
+    db.save('categories', {
+      id: category?.id ?? uid(),
+      name: f.name.trim().toUpperCase(),
+      fields: groups.length && !f.fields.includes('group') ? (['group', ...f.fields] as FieldKey[]) : f.fields,
+      groups,
+      unit: f.unit.trim() || undefined,
+      sort: category?.sort ?? Math.max(0, ...db.categories.map((c) => c.sort)) + 1,
+    });
+    notify('Category saved');
+    onClose();
+  };
+  const del = async () => {
+    if (!category) return;
+    if (db.items.some((i) => i.categoryId === category.id)) return notify('This category has items, so it cannot be deleted.', 'error');
+    if (await confirmAction(`Delete category ${category.name}?`)) {
+      db.remove('categories', category.id);
+      onClose();
+    }
+  };
+  return (
+    <Modal title={category ? `Category ${category.name}` : 'Add category'} onClose={onClose} width={560} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={category ? del : undefined} />}>
+      <div className="form">
+        <Field label="Name">
+          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. POLYESTER" />
+        </Field>
+        <Field label="Default unit">
+          <input className="input" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="e.g. Cone, Pcs, Kg" />
+        </Field>
+        <Field label="Details its items have" wide>
+          <div className="machine-pick">
+            {ALL_FIELDS.map((k) => (
+              <button type="button" key={k} className={`mbtn ${f.fields.includes(k) ? 'on' : ''}`} onClick={() => toggle(k)}>{FIELD_LABELS[k]}</button>
+            ))}
+          </div>
+        </Field>
+        <Field label="Groups (optional, comma separated)" wide hint="Sections inside this category, e.g. HEAD PART, ELECTRONICS, SEQ PARTS, BEARING">
+          <input className="input" value={f.groups} onChange={(e) => setF({ ...f, groups: e.target.value })} />
+        </Field>
+      </div>
+    </Modal>
   );
 }

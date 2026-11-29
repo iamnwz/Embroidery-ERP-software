@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Home, ClipboardList, Factory, Boxes, ShoppingCart, Users, UserCog, Receipt, FileText, Settings, Menu, FileSpreadsheet, LogOut } from 'lucide-react';
+import { Home, Boxes, ArrowLeftRight, Building2, Tags, TrendingUp, FileText, Settings, Menu, FileSpreadsheet, LogOut, ClipboardList, Factory, Users, HardHat, Receipt } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { GlobalSearch } from '../GlobalSearch';
 import { MonthExportModal } from '../MonthExport';
@@ -31,14 +31,17 @@ async function logOut() {
 
 export const NAV = [
   { to: '/', label: 'Dashboard', icon: Home },
-  { to: '/orders', label: 'Orders', icon: ClipboardList },
-  { to: '/production', label: 'Production', icon: Factory },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
-  { to: '/purchases', label: 'Purchases', icon: ShoppingCart },
+  { to: '/stock', label: 'Stock', icon: ArrowLeftRight },
+  { to: '/companies', label: 'Companies', icon: Building2 },
+  { to: '/rates', label: 'Rate List', icon: Tags },
+  { to: '/orders', label: 'Orders', icon: ClipboardList, section: 'Orders' },
+  { to: '/production', label: 'Production', icon: Factory },
   { to: '/customers', label: 'Customers', icon: Users },
-  { to: '/employees', label: 'Employees / Salaries', icon: UserCog },
-  { to: '/expenses', label: 'Expenses', icon: Receipt },
-  { to: '/reports', label: 'Reports', icon: FileText },
+  { to: '/employees', label: 'Employees', icon: HardHat, section: 'Staff' },
+  { to: '/expenses', label: 'Expenses', icon: Receipt, section: 'Money' },
+  { to: '/profit', label: 'Monthly Profit', icon: TrendingUp },
+  { to: '/reports', label: 'Reports', icon: FileText, section: ' ' },
 ];
 
 export function Layout() {
@@ -57,16 +60,19 @@ export function Layout() {
           <span className="brand-mark" aria-hidden>{name.trim().charAt(0).toUpperCase()}</span>
           <div>
             <strong>{name}</strong>
-            <span>Factory records</span>
+            <span>Stock, orders & staff</span>
           </div>
         </div>
         <GlobalSearch />
         <nav className="nav">
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-              <Icon size={18} strokeWidth={1.8} />
-              {label}
-            </NavLink>
+          {NAV.map(({ to, label, icon: Icon, section }) => (
+            <div key={to} className="nav-entry">
+              {section && <div className="nav-section">{section.trim()}</div>}
+              <NavLink to={to} end={to === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <Icon size={18} strokeWidth={1.8} />
+                {label}
+              </NavLink>
+            </div>
           ))}
         </nav>
         <div className="nav-foot">

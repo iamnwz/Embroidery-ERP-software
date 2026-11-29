@@ -10,3 +10,11 @@ dist
 # Supabase CLI local files
 supabase/.temp
 supabase/.branches
+
+# Local database backups (business data — keep off GitHub)
+backups/
+
+# test build output
+tests/.out/
+
+*.tsbuildinfo

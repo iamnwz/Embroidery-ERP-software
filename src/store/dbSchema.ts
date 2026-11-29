@@ -1,5 +1,7 @@
 // How each part of the app's data maps to a Supabase table.
-// The order matters: parents come before children (used for saving and deleting in the right order).
+// Order matters: parents first (used for saving), children are deleted first.
+// Tables of the earlier modules that are not used any more (salaries, purchases) are
+// intentionally not listed, so the app never reads or changes them.
 
 import type { DB } from '../types';
 
@@ -12,36 +14,76 @@ export interface TableDef {
   cols: string[];
   /** columns that are numbers (Postgres numeric can come back as text) */
   nums?: string[];
+  /** database column → app field, where the names differ */
+  alias?: Record<string, string>;
 }
 
 export const TABLES: TableDef[] = [
-  { key: 'customers', table: 'customers', cols: ['name', 'phone', 'city', 'notes'] },
-  { key: 'suppliers', table: 'suppliers', cols: ['name', 'phone', 'city', 'notes'] },
-  { key: 'machines', table: 'machines', cols: ['name'] },
-  { key: 'employees', table: 'employees', cols: ['name', 'designation', 'phone', 'salary', 'active', 'notes'], nums: ['salary'] },
-  { key: 'items', table: 'items', cols: ['category', 'name', 'type', 'code', 'unit', 'opening_qty', 'rate', 'min_qty'], nums: ['opening_qty', 'rate', 'min_qty'] },
+  { key: 'categories', table: 'categories', cols: ['name', 'fields', 'groups', 'unit', 'sort'], nums: ['sort'] },
+  { key: 'companies', table: 'suppliers', cols: ['name', 'phone', 'city', 'notes', 'opening_balance', 'opening_date'], nums: ['opening_balance'] },
+  { key: 'machines', table: 'machines', cols: ['name', 'active'] },
+  {
+    key: 'items',
+    table: 'items',
+    cols: ['category_id', 'grp', 'name', 'size', 'type', 'code', 'description', 'gaz', 'unit', 'company_id', 'opening_qty', 'opening_rate', 'min_qty', 'notes', 'active'],
+    nums: ['opening_qty', 'opening_rate', 'min_qty'],
+    alias: { grp: 'group' },
+  },
+  { key: 'rates', table: 'rates', cols: ['item_id', 'company_id', 'rate', 'effective_date', 'gaz', 'note'], nums: ['rate'] },
+  {
+    key: 'moves',
+    table: 'stock',
+    cols: ['date', 'type', 'item_id', 'qty', 'company_id', 'bill_no', 'rate', 'machine_id', 'note'],
+    nums: ['qty', 'rate'],
+    alias: { type: 'kind' },
+  },
+  {
+    key: 'entries',
+    table: 'supplier_payments',
+    cols: ['supplier_id', 'date', 'kind', 'side', 'amount', 'method', 'reference', 'note'],
+    nums: ['amount'],
+    alias: { supplier_id: 'companyId' },
+  },
+  {
+    key: 'employees',
+    table: 'employees',
+    cols: ['name', 'designation', 'phone', 'machine_id', 'shift', 'join_date', 'active', 'notes'],
+    alias: { designation: 'role' },
+  },
+  { key: 'stitches', table: 'stitch_production', cols: ['date', 'machine_id', 'shift', 'employee_id', 'design', 'stitches', 'note'], nums: ['stitches'] },
+  { key: 'attendance', table: 'attendance', cols: ['date', 'employee_id', 'status', 'note'] },
+  { key: 'expenses', table: 'expenses', cols: ['date', 'category', 'title', 'amount', 'notes'], nums: ['amount'], alias: { title: 'description', notes: 'note' } },
+  { key: 'customers', table: 'customers', cols: ['name', 'phone', 'city', 'notes', 'opening_balance', 'opening_date'], nums: ['opening_balance'] },
   {
     key: 'orders',
     table: 'orders',
-    cols: ['order_no', 'customer_id', 'date', 'design_no', 'garment', 'reference_image', 'quantity', 'rate', 'advance', 'delivery_date', 'status', 'notes'],
-    nums: ['quantity', 'rate', 'advance'],
+    cols: ['order_no', 'date', 'customer_id', 'design_no', 'garment', 'reference_image', 'quantity', 'rate', 'delivery_date', 'status', 'notes'],
+    nums: ['quantity', 'rate'],
+    alias: { design_no: 'design', reference_image: 'image', quantity: 'qty', notes: 'note' },
   },
-  { key: 'payments', table: 'payments', cols: ['customer_id', 'order_id', 'date', 'amount', 'note'], nums: ['amount'] },
-  { key: 'purchases', table: 'purchases', cols: ['date', 'supplier_id', 'item_id', 'qty', 'rate', 'paid', 'bill_no', 'notes'], nums: ['qty', 'rate', 'paid'] },
-  { key: 'stock', table: 'stock', cols: ['item_id', 'date', 'type', 'qty', 'note', 'purchase_id'], nums: ['qty'] },
-  { key: 'supplierPayments', table: 'supplier_payments', cols: ['supplier_id', 'date', 'amount', 'note'], nums: ['amount'] },
-  { key: 'production', table: 'production', cols: ['date', 'machine_id', 'order_id', 'design_no', 'operator_id', 'quantity', 'notes'], nums: ['quantity'] },
-  { key: 'salaries', table: 'salaries', cols: ['employee_id', 'month', 'salary', 'bonus', 'advance', 'deduction', 'paid', 'note'], nums: ['salary', 'bonus', 'advance', 'deduction'] },
-  { key: 'expenses', table: 'expenses', cols: ['date', 'title', 'category', 'amount', 'notes'], nums: ['amount'] },
+  {
+    key: 'production',
+    table: 'production',
+    cols: ['date', 'machine_id', 'order_id', 'quantity', 'notes'],
+    nums: ['quantity'],
+    alias: { quantity: 'qty', notes: 'note' },
+  },
+  {
+    key: 'receipts',
+    table: 'payments',
+    cols: ['customer_id', 'order_id', 'date', 'kind', 'side', 'amount', 'method', 'reference', 'note'],
+    nums: ['amount'],
+  },
 ];
 
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+const appKey = (def: TableDef, col: string) => def.alias?.[col] ?? camel(col);
 
 /** App record → database row (missing optional values become null so they are cleared in the database) */
 export function toRow(def: TableDef, rec: Record<string, unknown>): Record<string, unknown> {
   const row: Record<string, unknown> = { id: rec.id };
   for (const c of def.cols) {
-    const v = rec[camel(c)];
+    const v = rec[appKey(def, c)];
     row[c] = v === undefined ? null : v;
   }
   return row;
@@ -54,7 +96,7 @@ export function fromRow<T>(def: TableDef, row: Record<string, unknown>): T {
     let v = row[c];
     if (v === null || v === undefined) continue;
     if (def.nums?.includes(c) && typeof v === 'string') v = Number(v);
-    rec[camel(c)] = v;
+    rec[appKey(def, c)] = v;
   }
   return rec as T;
 }
