@@ -82,7 +82,7 @@ export default function Dashboard() {
       />
       {db.settings.isSample && (
         <div className="sample-banner">
-          <b>Sample data.</b> The items, companies, quantities and amounts shown are made up for trying the software. When you are ready, go to <button className="link-btn" onClick={() => nav('/settings')}>Settings</button> → “Clear sample data” and enter your real opening stock and company balances.
+          <b>Sample data.</b> The orders, customers, staff and expenses shown are made up for trying the software; the stock items are your own list. When you are ready, go to <button className="link-btn" onClick={() => nav('/settings')}>Settings</button> → “Clear sample data” (your items stay) and enter your real opening stock and company balances.
         </div>
       )}
 

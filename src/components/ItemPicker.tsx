@@ -5,7 +5,7 @@ import { matches, num } from '../lib/format';
 import { isLow, itemSearchText, itemTitle } from '../store/selectors';
 
 /**
- * Type a few letters — "seq 301", "3mm plane", "zari 1507", "bobin white" — and pick the item.
+ * Type a few letters — "seq 357", "5mm cup", "zari 1507", "fork l" — and pick the item.
  * Every row shows the category, the identifying fields and the stock in hand.
  */
 export function ItemPicker({
@@ -94,7 +94,7 @@ export function ItemPicker({
               className="input"
               value={q}
               autoFocus={autoFocus}
-              placeholder="Type item — e.g. seq 301, 3mm plane, zari 1507, bobin white"
+              placeholder="Type item — e.g. seq 357, 5mm cup, zari 1507, fork l"
               onChange={(e) => {
                 setQ(e.target.value);
                 setHi(0);

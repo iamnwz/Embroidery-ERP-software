@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { useStore } from '../src/store/store';
 import { attendanceId, costBook, employeeMonth, monthProfit, outCosts, stitchId, companyAccounts, companyLedger, customerAccounts, customerLedger, isOverdue, orderBilled, producedByOrder, lowStock, machineUsage, moveAmount, stockAfter, stockByItem, stockLines, rateLines, suggestRate } from '../src/store/selectors';
 import { buildSeed } from '../src/data/seed';
+import { CATALOG_CATEGORIES, catalogItems } from '../src/data/catalog';
 import { statementData, statementHTML } from '../src/lib/statement';
 import { TABLES, fromRow, toRow } from '../src/store/dbSchema';
 import { flush, hydrate, startSync, stopSync } from '../src/store/cloud';
@@ -468,3 +469,21 @@ test('Expense table maps description to title and note to notes; sample costs ar
   assert.ok(db.expenses.length > 0 && db.expenses.every((e) => e.amount > 0 && e.category));
   assert.ok(outCosts(db).every((c) => c.basis !== 'none' && c.amount > 0), 'sample Stock OUT without a rate');
 });
+
+test('Stock catalog: 112 items with zero stock and no transactions; clearing sample data keeps them', () => {
+  const items = catalogItems();
+  const count = (id: string) => items.filter((i) => i.categoryId === id).length;
+  assert.deepEqual(['seq', 'zari', 'thread', 'dori', 'parts'].map(count), [48, 6, 5, 4, 49]);
+  assert.equal(new Set(items.map((i) => i.id)).size, items.length);
+  assert.ok(items.every((i) => i.openingQty === 0 && !i.minQty && !i.openingRate));
+  const device = items.filter((i) => i.group === 'Device Parts').map((i) => i.name);
+  assert.deepEqual(device.slice(2, 4), ['Twin Cutter Bara L', 'Twin Cutter Bara R']);
+  assert.ok(items.every((i) => i.categoryId !== 'parts' || CATALOG_CATEGORIES[4].groups.includes(i.group!)));
+  const db = buildSeed();
+  assert.deepEqual([db.moves.length, db.rates.length, db.entries.length], [0, 0, 0]);
+  s().importData(db);
+  s().clearSample();
+  assert.equal(s().items.length, items.length);
+  assert.equal(s().orders.length, 0);
+});
+

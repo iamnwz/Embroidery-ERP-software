@@ -119,7 +119,7 @@ export default function InventoryPage() {
         }
       />
       <div className="toolbar">
-        <SearchBox value={q} onChange={setQ} placeholder="Find item — seq 301, 3mm plane, zari 1507, bobin white" />
+        <SearchBox value={q} onChange={setQ} placeholder="Find item — seq 357, 5mm cup, zari 1507, fork l" />
         <label className="row small" style={{ cursor: 'pointer' }}>
           <input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Show items not in use
         </label>

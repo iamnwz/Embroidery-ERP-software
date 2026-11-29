@@ -93,7 +93,7 @@ export default function SettingsPage() {
               <button
                 className="btn btn-danger"
                 onClick={async () => {
-                  if (await confirmAction('Delete all items, stock entries, companies, rates, customers, orders, production, payments, employees, stitch records, attendance and expenses? Categories and machines are kept. Download a backup first if you may need anything.', 'Clear')) {
+                  if (await confirmAction('Delete all stock entries, companies, rates, customers, orders, production, payments, employees, stitch records, attendance and expenses? The item list, categories and machines are kept. Download a backup first if you may need anything.', 'Clear')) {
                     db.clearSample();
                     notify('Cleared — you can now enter your real records');
                   }
@@ -104,7 +104,7 @@ export default function SettingsPage() {
               <button
                 className="btn"
                 onClick={async () => {
-                  if (await confirmAction('Replace ALL stock records with sample data? Your current stock records will be deleted.', 'Load sample data')) {
+                  if (await confirmAction('Replace ALL records with the starting data? Your current stock entries and quantities will be deleted; the items go back to zero stock.', 'Load sample data')) {
                     db.resetDemo();
                     notify('Sample data loaded');
                   }
@@ -165,7 +165,7 @@ function CategoryForm({ category, onClose }: { category?: Category; onClose: () 
             ))}
           </div>
         </Field>
-        <Field label="Groups (optional, comma separated)" wide hint="Sections inside this category, e.g. HEAD PART, ELECTRONICS, SEQ PARTS, BEARING">
+        <Field label="Groups (optional, comma separated)" wide hint="Sections inside this category, e.g. Head Parts, Electronic, Device Parts, Bearing">
           <input className="input" value={f.groups} onChange={(e) => setF({ ...f, groups: e.target.value })} />
         </Field>
       </div>

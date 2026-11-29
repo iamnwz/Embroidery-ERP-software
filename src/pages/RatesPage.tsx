@@ -81,7 +81,7 @@ export default function RatesPage() {
       />
       <p className="page-intro">Current rate for each item and company. Stock IN fills it in automatically (it can still be changed to the bill rate). Click a line to see its earlier rates or enter a new one.</p>
       <div className="toolbar">
-        <SearchBox value={q} onChange={setQ} placeholder="Search: 301, 3mm plane, zari 1507…" />
+        <SearchBox value={q} onChange={setQ} placeholder="Search: 357, 5mm cup, zari 1507…" />
         <div style={{ width: 180 }}>
           <Select value={companyFilter} onChange={setCompanyFilter} placeholder="All companies" options={[...db.companies].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.id, label: c.name }))} />
         </div>

@@ -19,7 +19,7 @@ export interface Actions {
 
   /** Replace everything with the sample data */
   resetDemo(): void;
-  /** Remove all sample records (keeps categories and machines) */
+  /** Remove all records (keeps categories, machines and the item list) */
   clearSample(): void;
   importData(db: DB): void;
 }
@@ -67,7 +67,7 @@ export const useStore = create<Store>()((set) => ({
   resetDemo: () => set((s) => ({ ...buildSeed(s.settings.factoryName) })),
   clearSample: () =>
     set((s) => ({
-      items: [],
+      items: s.items.map(({ companyId: _company, ...item }) => item), // the item list stays
       moves: [],
       entries: [],
       rates: [],
