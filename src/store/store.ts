@@ -5,6 +5,8 @@
 import { create } from 'zustand';
 import type { DB } from '../types';
 import { buildSeed } from '../data/seed';
+import { notify } from '../components/ui/toast';
+import { closedLock } from './selectors';
 
 type Collection = Exclude<keyof DB, 'settings'>;
 type Item<K extends Collection> = DB[K][number];
@@ -43,6 +45,7 @@ export const emptyDB = (): DB => ({
   stitches: [],
   attendance: [],
   expenses: [],
+  closings: [],
 });
 
 const dataOnly = (s: Store): DB => {
@@ -57,7 +60,19 @@ const upsert = <T extends { id: string }>(list: T[], rec: T) =>
 export const useStore = create<Store>()((set) => ({
   ...emptyDB(),
 
-  save: (key, record) => set((s) => ({ [key]: upsert(s[key] as any[], record as any) }) as Partial<Store>),
+  save: (key, record) => {
+    // a closed month is locked: its entries were folded into the opening figures (its Excel file is the record)
+    if (key === 'moves' || key === 'entries') {
+      const s = useStore.getState();
+      const rec = record as { id: string; date: string };
+      const lock = closedLock(s, rec.date, (s[key] as { id: string; date: string }[]).find((x) => x.id === rec.id)?.date);
+      if (lock) {
+        notify(lock, 'error');
+        return;
+      }
+    }
+    set((s) => ({ [key]: upsert(s[key] as any[], record as any) }) as Partial<Store>);
+  },
   remove: (key, id) => set((s) => ({ [key]: (s[key] as any[]).filter((x) => x.id !== id) }) as Partial<Store>),
   updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
 
@@ -80,6 +95,7 @@ export const useStore = create<Store>()((set) => ({
       stitches: [],
       attendance: [],
       expenses: [],
+      closings: [],
       settings: { ...s.settings, isSample: false },
     })),
   importData: (db) => set(() => ({ ...emptyDB(), ...db, settings: { ...emptyDB().settings, ...db.settings } })),

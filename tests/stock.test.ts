@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { useStore } from '../src/store/store';
 import { attendanceId, costBook, employeeMonth, monthProfit, outCosts, stitchId, companyAccounts, companyLedger, customerAccounts, customerLedger, isOverdue, orderBilled, producedByOrder, lowStock, machineUsage, moveAmount, stockAfter, stockByItem, stockLines, rateLines, suggestRate } from '../src/store/selectors';
 import { buildSeed } from '../src/data/seed';
+import { applyFactoryReset, applyRollover, closableMonths, factoryResetPayload, planRollover, rolloverPayload } from '../src/lib/monthClose';
+import { getDB as getDBFromStore } from '../src/store/store';
 import { CATALOG_CATEGORIES, catalogItems } from '../src/data/catalog';
 import { statementData, statementHTML } from '../src/lib/statement';
 import { TABLES, fromRow, toRow } from '../src/store/dbSchema';
@@ -40,6 +42,7 @@ function fixture(): DB {
     stitches: [],
     attendance: [],
     expenses: [],
+    closings: [],
   };
 }
 const ORDER = (over: Partial<Order> = {}): Order => ({ id: 'o1', orderNo: 'ORD-1001', date: '2026-11-10', customerId: 'noor', design: 'D-101', garment: 'Shirt', qty: 300, rate: 180, deliveryDate: '2026-11-25', status: 'Pending', ...over });
@@ -487,3 +490,68 @@ test('Stock catalog: 112 items with zero stock and no transactions; clearing sam
   assert.equal(s().orders.length, 0);
 });
 
+
+/* ======================= Start new month / Factory reset ======================= */
+
+test('Start new month: clears only what the Excel file holds, every balance and cost stays the same', () => {
+  const st = s();
+  st.save('rates', { id: 'r1', itemId: 'seq301', rate: 40, effectiveDate: '2026-09-01' });
+  st.save('moves', IN({ id: 'a', date: '2026-10-05', qty: 100, rate: 50 }));
+  st.save('moves', IN({ id: 'b', date: '2026-10-20', qty: 20, rate: 52, companyId: 'candle' }));
+  st.save('moves', { id: 'o1', date: '2026-10-10', kind: 'OUT', itemId: 'seq301', qty: 30, machineId: 'm1' });
+  st.save('moves', { id: 'r', date: '2026-10-12', kind: 'RETURN', itemId: 'seq301', qty: 5, companyId: 'arshad', rate: 50 });
+  st.save('moves', { id: 'adj', date: '2026-10-15', kind: 'ADJ', itemId: 'seq301', qty: -2, note: 'EMPTY' });
+  st.save('moves', { id: 'o2', date: '2026-11-03', kind: 'OUT', itemId: 'seq301', qty: 10, machineId: 'm2' }); // next month: costed at the October rate
+  st.save('entries', { id: 'p1', companyId: 'arshad', date: '2026-10-25', kind: 'PAYMENT', side: 'DEBIT', amount: 1000, method: 'Cash' });
+  st.save('entries', { id: 'p2', companyId: 'arshad', date: '2026-11-02', kind: 'PAYMENT', side: 'DEBIT', amount: 500, method: 'Cash' });
+  st.save('orders', ORDER({ date: '2026-10-08', status: 'Delivered' }));
+  st.save('receipts', { id: 'rc', customerId: 'noor', date: '2026-10-28', kind: 'PAYMENT', side: 'CREDIT', amount: 4000, method: 'Cash' });
+  st.save('expenses', { id: 'e', date: '2026-10-03', category: 'Rent', amount: 9000 });
+  const before = getDBFromStore();
+
+  const plan = planRollover(before, '2026-10');
+  assert.deepEqual(plan.stock.map((m) => m.id).sort(), ['a', 'b', 'o1', 'r']); // ADJ kept: the Excel shows only its total
+  assert.deepEqual(plan.entries.map((e) => e.id), ['p1']);
+  assert.deepEqual(plan.months, ['2026-10']);
+  const after = applyRollover(before, plan);
+
+  // stock, company and customer balances unchanged
+  assert.deepEqual([...stockByItem(after)], [...stockByItem(before)]);
+  for (const [id, a] of companyAccounts(before)) assert.equal(companyAccounts(after).get(id)!.balance, a.balance, id);
+  for (const [id, a] of customerAccounts(before)) assert.equal(customerAccounts(after).get(id)!.balance, a.balance, id);
+  assert.equal(after.items[0].openingQty, 100 + 20 - 30 - 5);
+  assert.equal(after.companies.find((c) => c.id === 'arshad')!.openingBalance, 5000 - 250 - 1000);
+  assert.equal(after.companies.find((c) => c.id === 'arshad')!.openingDate, '2026-11-01');
+  // costs and profit of the closed month and the next month unchanged
+  for (const m of ['2026-10', '2026-11']) assert.deepEqual(monthProfit(after, m), monthProfit(before, m), m);
+  assert.deepEqual(outCosts(after, '2026-11').map((c) => c.amount), [520]);
+  assert.equal(after.closings[0].summary.materials.byMachine.m1, 30 * 50);
+  // orders, customer payments, expenses, the adjustment and November entries are kept
+  assert.deepEqual([after.orders.length, after.receipts.length, after.expenses.length, after.rates.length], [1, 1, 1, 1]);
+  assert.deepEqual(after.moves.map((m) => m.id).sort(), ['adj', 'o2']);
+  assert.deepEqual(after.entries.map((e) => e.id), ['p2']);
+  // cannot close October twice, and October is locked for new entries
+  assert.throws(() => planRollover(after, '2026-10'), /already closed/);
+  assert.deepEqual(closableMonths(after, '2026-12'), ['2026-11']);
+  useStore.setState({ ...after });
+  s().save('moves', IN({ id: 'late', date: '2026-10-30' }));
+  assert.equal(s().moves.some((m) => m.id === 'late'), false);
+  s().save('moves', IN({ id: 'ok', date: '2026-11-04' }));
+  assert.equal(s().moves.some((m) => m.id === 'ok'), true);
+});
+
+test('Start new month payload uses database column names; factory reset keeps only the catalogue and machines', () => {
+  s().save('moves', IN({ id: 'a', date: '2026-10-05' }));
+  const plan = planRollover(getDBFromStore(), '2026-10');
+  const p = rolloverPayload(plan);
+  assert.deepEqual(p.stock[0], { id: 'a', item_id: 'seq301', type: 'IN', qty: 100, rate: 55, company_id: 'arshad', date: '2026-10-05' });
+  assert.equal(p.through, '2026-10-31');
+  const reset = applyFactoryReset({ ...buildSeed(), closings: plan.closings });
+  assert.equal(reset.items.length, 112);
+  assert.ok(reset.items.every((i) => i.openingQty === 0));
+  assert.deepEqual([reset.companies.length, reset.customers.length, reset.employees.length, reset.orders.length, reset.closings.length, reset.machines.length], [0, 0, 0, 0, 0, 6]);
+  assert.equal(reset.settings.isSample, false);
+  const fp = factoryResetPayload();
+  assert.equal(fp.items.length, 112);
+  assert.equal(fp.items[0].category_id, 'seq');
+});

@@ -24,10 +24,11 @@ const sb = () => {
 /* ---------- loading ---------- */
 const PAGE = 1000;
 
-async function fetchAll(table: string): Promise<Record<string, unknown>[]> {
+async function fetchAll(table: string, optional = false): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await sb().from(table).select('*').order('pos', { ascending: true }).range(from, from + PAGE - 1);
+    if (error && optional && (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|schema cache/i.test(error.message))) return [];
     if (error) throw error;
     out.push(...(data as Record<string, unknown>[]));
     if (!data || data.length < PAGE) break;
@@ -38,7 +39,7 @@ async function fetchAll(table: string): Promise<Record<string, unknown>[]> {
 export async function loadAll(): Promise<DB> {
   const [settingsRes, ...rows] = await Promise.all([
     sb().from('settings').select('factory_name, is_sample').eq('id', 1).maybeSingle(),
-    ...TABLES.map((d) => fetchAll(d.table)),
+    ...TABLES.map((d) => fetchAll(d.table, d.optional)),
   ]);
   if (settingsRes.error) throw settingsRes.error;
   const db = {

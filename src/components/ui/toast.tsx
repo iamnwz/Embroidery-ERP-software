@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { quick } from './motion';
 
 type Tone = 'success' | 'error';
 interface ToastMsg {
@@ -31,15 +33,17 @@ export function ToastHost() {
   }, []);
   return (
     <div className="toast-host" role="status" aria-live="polite">
+      <AnimatePresence initial={false}>
       {list.map((t) => (
-        <div key={t.id} className={`toast toast-${t.tone}`}>
+        <motion.div key={t.id} layout className={`toast toast-${t.tone}`} initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, x: 24 }} transition={quick}>
           {t.tone === 'success' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
           <span>{t.text}</span>
           <button className="icon-btn" onClick={() => setList((x) => x.filter((y) => y.id !== t.id))} aria-label="Dismiss">
             <X size={14} />
           </button>
-        </div>
+        </motion.div>
       ))}
+      </AnimatePresence>
     </div>
   );
 }

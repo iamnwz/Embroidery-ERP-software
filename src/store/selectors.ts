@@ -2,7 +2,7 @@
 // stock balances, item history, machine usage and company ledgers are all worked out
 // from the same stock movements (+ company payments / adjustments).
 
-import type { AttendanceStatus, Category, CompanyEntry, Customer, DB, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
+import type { Closing, AttendanceStatus, Category, CompanyEntry, Customer, DB, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
 import { fmtDate } from '../lib/format';
 
 export function byId<T extends { id: string }>(list: T[]): Map<string, T> {
@@ -173,10 +173,13 @@ export function suggestRate(db: Pick<DB, 'rates' | 'moves' | 'items' | 'companie
  * Rate used to estimate stock value: the latest purchase rate, else the latest rate-list rate,
  * else the opening rate. It is an estimate, not an accounting value.
  */
-export function valueRate(db: Pick<DB, 'rates' | 'moves' | 'items'>, item: Item): { rate: number; basis: 'purchase' | 'rate list' | 'opening' | 'none' } {
+export function valueRate(db: Pick<DB, 'rates' | 'moves' | 'items'> & { closings?: Closing[] }, item: Item): { rate: number; basis: 'purchase' | 'rate list' | 'opening' | 'none' } {
   let best: Move | undefined;
   for (const m of db.moves) if (m.kind === 'IN' && m.itemId === item.id && m.rate !== undefined && (!best || m.date >= best.date)) best = m;
   if (best) return { rate: best.rate!, basis: 'purchase' };
+  // purchases of closed months were cleared: their last rate is kept with the closing
+  const closed = [...(db.closings ?? [])].sort((a, b) => b.throughDate.localeCompare(a.throughDate)).find((c) => c.summary.lastRates?.[item.id] !== undefined);
+  if (closed) return { rate: closed.summary.lastRates[item.id], basis: 'purchase' };
   const r = db.rates.filter((x) => x.itemId === item.id).sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate))[0];
   if (r) return { rate: r.rate, basis: 'rate list' };
   if (item.openingRate) return { rate: item.openingRate, basis: 'opening' };
@@ -476,7 +479,7 @@ export type CostBasis = 'purchase' | 'rate list' | 'opening' | 'later rate' | 'n
  *   -> (nothing known yet on that date) the first purchase / rate recorded afterwards.
  * A later price change therefore never changes the cost of earlier days.
  */
-export function costBook(db: Pick<DB, 'moves' | 'rates' | 'items'>) {
+export function costBook(db: Pick<DB, 'moves' | 'rates' | 'items'> & { closings?: Closing[] }) {
   type P = { itemId: string; date: string; rate: number };
   const group = (list: P[]) => {
     const m = new Map<string, P[]>();
@@ -484,7 +487,11 @@ export function costBook(db: Pick<DB, 'moves' | 'rates' | 'items'>) {
     for (const l of m.values()) l.sort((a, b) => a.date.localeCompare(b.date)); // same day: entry order, last wins
     return m;
   };
-  const buys = group(db.moves.filter((m) => m.kind === 'IN' && m.rate !== undefined).map((m) => ({ itemId: m.itemId, date: m.date, rate: m.rate! })));
+  const buys = group([
+    // last purchase rate of each closed month counts as a purchase on that month's last day
+    ...(db.closings ?? []).flatMap((c) => Object.entries(c.summary.lastRates ?? {}).map(([itemId, rate]) => ({ itemId, date: c.throughDate, rate }))),
+    ...db.moves.filter((m) => m.kind === 'IN' && m.rate !== undefined).map((m) => ({ itemId: m.itemId, date: m.date, rate: m.rate! })),
+  ]);
   const list = group(db.rates.map((r) => ({ itemId: r.itemId, date: r.effectiveDate, rate: r.rate })));
   const opening = new Map(db.items.map((i) => [i.id, i.openingRate]));
   const lastUpTo = (l: P[] | undefined, date: string) => {
@@ -516,7 +523,7 @@ export interface OutCost {
 }
 
 /** Every Stock OUT with its rupee cost; `month` (YYYY-MM) limits it to one month */
-export function outCosts(db: Pick<DB, 'moves' | 'rates' | 'items'>, month?: string): OutCost[] {
+export function outCosts(db: Pick<DB, 'moves' | 'rates' | 'items'> & { closings?: Closing[] }, month?: string): OutCost[] {
   const rateOf = costBook(db);
   return db.moves
     .filter((m) => m.kind === 'OUT' && (!month || m.date.slice(0, 7) === month))
@@ -539,14 +546,33 @@ export interface MonthProfit {
   unpriced: number; // Stock OUT entries with no rate at all (their cost is missing)
 }
 
-export function monthProfit(db: Pick<DB, 'orders' | 'moves' | 'rates' | 'items' | 'expenses'>, month: string): MonthProfit {
+export function monthProfit(db: Pick<DB, 'orders' | 'moves' | 'rates' | 'items' | 'expenses'> & { closings?: Closing[] }, month: string): MonthProfit {
   const orders = db.orders.filter((o) => o.date.slice(0, 7) === month && o.status !== 'Cancelled');
   const billing = round2(orders.reduce((s, o) => s + orderBilled(o), 0));
   const outs = outCosts(db, month);
+  const closed = closingOf(db, month);
   const lines: MonthProfit['lines'] = [
-    { key: 'materials', label: 'Machine expenses (material & parts used)', amount: sumCost(outs) },
+    { key: 'materials', label: 'Machine expenses (material & parts used)', amount: round2(sumCost(outs) + (closed?.summary.materials.total ?? 0)) },
     { key: 'expenses', label: 'Daily expenses', amount:sumCost(db.expenses.filter((e) => e.date.slice(0, 7) === month)) },
   ];
   const costs = sumCost(lines);
-  return { billing, orders: orders.length, lines, costs, profit: round2(billing - costs), unpriced: outs.filter((o) => o.basis === 'none').length };
+  return { billing, orders: orders.length, lines, costs, profit: round2(billing - costs), unpriced: outs.filter((o) => o.basis === 'none').length + (closed?.summary.materials.unpriced ?? 0) };
+}
+
+/** The closing of a month, if "Start new month" closed it */
+export function closingOf(db: { closings?: Closing[] }, month: string) {
+  return db.closings?.find((c) => c.id === month);
+}
+/** Error text when a stock / company entry would fall in (or move out of) a closed month, else '' */
+export function closedLock(db: { closings?: Closing[] }, date: string, oldDate?: string) {
+  const through = (db.closings ?? []).reduce((d, c) => (c.throughDate > d ? c.throughDate : d), '');
+  if (!through || (date > through && (!oldDate || oldDate > through))) return '';
+  const [y, m] = through.split('-').map(Number);
+  const name = (yy: number, mm: number) => new Date(yy, mm - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  return `${name(y, m)} is closed (its entries are in the opening stock and balances). Use a date from ${name(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1)} onwards.`;
+}
+
+/** Latest closed month ('' when none) */
+export function lastClosedMonth(db: { closings?: Closing[] }) {
+  return (db.closings ?? []).reduce((m, c) => (c.id > m ? c.id : m), '');
 }

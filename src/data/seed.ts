@@ -17,7 +17,7 @@ function rng(seed: number) {
   };
 }
 
-export function buildSeed(factoryName = 'AL HABIB EMBROIDERY'): DB {
+export function buildSeed(factoryName = 'M.EJAZ EMBROIDERY FACTORY'): DB {
   const T = toISODate(new Date());
 
   // ---------- stock: the real catalog, with no quantities, rates or transactions ----------
@@ -35,7 +35,7 @@ export function buildSeed(factoryName = 'AL HABIB EMBROIDERY'): DB {
     { id: 'm6', name: 'Machine 6 (old)', active: false },
   ];
 
-  return { settings: { factoryName, isSample: true }, categories, companies, machines, items, rates: [], moves: [], entries: [], ...buildOrderSeed(T), ...buildStaffSeed(T), ...buildExpenseSeed(T) };
+  return { settings: { factoryName, isSample: true }, categories, companies, machines, items, rates: [], moves: [], entries: [], closings: [], ...buildOrderSeed(T), ...buildStaffSeed(T), ...buildExpenseSeed(T) };
 }
 
 /** Sample customers, orders, daily production and customer payments (made up). */

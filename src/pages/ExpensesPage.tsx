@@ -5,7 +5,8 @@ import { ExpenseForm } from '../components/expenseForm';
 import { MachineUsage } from '../components/MachineUsage';
 import { MachinesForm, StockOutForm } from '../components/forms';
 import { useStore } from '../store/store';
-import { byId, itemTitle, outCosts, sumCost, type OutCost } from '../store/selectors';
+import { byId, closingOf, itemTitle, outCosts, round2, sumCost, type OutCost } from '../store/selectors';
+import { notify } from '../components/ui/toast';
 import { currentMonth, fmtMonth, fmtShort, money, num } from '../lib/format';
 import { downloadCSV } from '../lib/files';
 import { useLinkParams } from '../lib/useParams';
@@ -37,6 +38,7 @@ export default function ExpensesPage() {
   const items = useMemo(() => byId(db.items), [db.items]);
   const cats = useMemo(() => byId(db.categories), [db.categories]);
   const outs = useMemo(() => outCosts(db, month), [db, month]);
+  const closed = closingOf(db, month);
   const daily = db.expenses.filter((e) => e.date.slice(0, 7) === month);
 
   // daily expenses: one row per category
@@ -59,9 +61,15 @@ export default function ExpensesPage() {
       const c = cats.get(items.get(o.move.itemId)?.categoryId ?? '')?.name ?? 'Other';
       byCat.set(c, (byCat.get(c) ?? 0) + o.amount);
     }
-    return { ...m, list, amount: sumCost(list), days: new Set(list.map((o) => o.move.date)).size, byCat: [...byCat].sort((a, b) => b[1] - a[1]) };
+    // closed month: its Stock OUT rows were cleared, the totals are kept with the closing
+    const closedAmt = closed?.summary.materials.byMachine[m.id === '?' ? '' : m.id] ?? 0;
+    for (const [cid, a] of Object.entries(closed?.summary.materials.byMachineCategory[m.id === '?' ? '' : m.id] ?? {})) {
+      const c = cats.get(cid)?.name ?? 'Other';
+      byCat.set(c, (byCat.get(c) ?? 0) + a);
+    }
+    return { ...m, list, amount: round2(sumCost(list) + closedAmt), days: new Set(list.map((o) => o.move.date)).size, byCat: [...byCat].sort((a, b) => b[1] - a[1]) };
   });
-  const machineTotal = sumCost(outs);
+  const machineTotal = round2(sumCost(outs) + (closed?.summary.materials.total ?? 0));
   const grandTotal = dailyTotal + machineTotal;
   const unpriced = outs.filter((o) => o.basis === 'none').length;
 
@@ -69,11 +77,11 @@ export default function ExpensesPage() {
   type MonthRow = { id: string; daily: number; machines: number };
   const history: MonthRow[] = useMemo(() => {
     const all = outCosts(db);
-    const ids = [...new Set([...db.expenses.map((e) => e.date.slice(0, 7)), ...all.map((o) => o.move.date.slice(0, 7))])].sort((a, b) => b.localeCompare(a));
+    const ids = [...new Set([...db.expenses.map((e) => e.date.slice(0, 7)), ...all.map((o) => o.move.date.slice(0, 7)), ...db.closings.map((c) => c.id)])].sort((a, b) => b.localeCompare(a));
     return ids.map((id) => ({
       id,
       daily: sumCost(db.expenses.filter((e) => e.date.slice(0, 7) === id)),
-      machines: sumCost(all.filter((o) => o.move.date.slice(0, 7) === id)),
+      machines: round2(sumCost(all.filter((o) => o.move.date.slice(0, 7) === id)) + (closingOf(db, id)?.summary.materials.total ?? 0)),
     }));
   }, [db]);
 
@@ -176,11 +184,11 @@ export default function ExpensesPage() {
               <ul className="xp-list">
                 {machineRows.map((m) => (
                   <li key={m.id}>
-                    <button type="button" onClick={() => setMachine(m.id === '?' ? '' : m.id)}>
+                    <button type="button" onClick={() => (closed && !m.list.length ? notify(`${fmtMonth(month)} is closed — its day-by-day material list is in that month's Excel file.`) : setMachine(m.id === '?' ? '' : m.id))}>
                       <span className="xp-name">
                         {m.name}
                         <small>
-                          {m.list.length ? `${plural(m.days, 'day')} · ${m.byCat.slice(0, 3).map(([c, a]) => `${c} ${num(a)}`).join(' · ')}` : 'Nothing issued this month'}
+                          {m.amount ? `${closed ? 'Closed month' : plural(m.days, 'day')} · ${m.byCat.slice(0, 3).map(([c, a]) => `${c} ${num(a)}`).join(' · ')}` : 'Nothing issued this month'}
                         </small>
                       </span>
                       <span className={`xp-amt ${m.amount ? '' : 'muted'}`}>{money(m.amount)}</span>

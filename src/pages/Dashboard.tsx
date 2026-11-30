@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDownToLine, ArrowUpFromLine, Wallet, PackagePlus, SlidersHorizontal, Tags } from 'lucide-react';
 import { Box, PageHeader, Sheet } from '../components/ui';
+import { motion } from 'framer-motion';
+import { CountUp, Stagger, staggerItem } from '../components/ui/motion';
+import { CloseMonthReminder, StartNewMonthModal } from '../components/MonthClose';
 import { AdjustForm, EntryForm, ItemForm, RateForm, StockInForm, StockOutForm } from '../components/forms';
 import { MonthExportButton } from '../components/MonthExport';
 import { useStore } from '../store/store';
@@ -9,7 +12,7 @@ import { byId, companyAccounts, customerAccounts, isOpenOrder, isOverdue, itemTi
 import { Progress } from '../components/OrderViews';
 import { currentMonth, fmtMonth, fmtShort, money, num, today } from '../lib/format';
 
-type Form = 'in' | 'out' | 'pay' | 'item' | 'adj' | 'rate' | null;
+type Form = 'in' | 'out' | 'pay' | 'item' | 'adj' | 'rate' | 'close' | null;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** Overview for the day: what came in, what went out, what is low, who is owed, which orders are due.
@@ -51,13 +54,14 @@ export default function Dashboard() {
   const receivables = db.customers.map((c) => ({ id: c.id, name: c.name, bal: cacc.get(c.id)?.balance ?? 0 })).filter((x) => x.bal !== 0).sort((a, b) => b.bal - a.bal);
   const totalReceivable = receivables.reduce((s, x) => s + Math.max(0, x.bal), 0);
 
-  const figures: { label: string; value: string; to: string; red?: boolean }[] = [
-    { label: 'Stock items', value: num(activeItems.length), to: '/inventory' },
-    { label: 'Low stock', value: num(low.length), to: '/inventory?filter=low', red: low.length > 0 },
-    { label: 'Stock value (estimate)', value: money(stockValue), to: '/inventory' },
-    { label: 'Payable to companies', value: money(totalPayable), to: '/companies' },
-    { label: `Received in ${monthName}`, value: money(monthIns.reduce((s, m) => s + moveAmount(m), 0)), to: '/stock?view=in' },
-    { label: `Issued in ${monthName}`, value: `${num(monthOuts.length)} entries`, to: '/stock?view=out' },
+  const entries = (n: number) => `${num(n)} entr${n === 1 ? 'y' : 'ies'}`;
+  const figures: { label: string; value: number; fmt: (n: number) => string; to: string; red?: boolean }[] = [
+    { label: 'Stock items', value: activeItems.length, fmt: num, to: '/inventory' },
+    { label: 'Low stock', value: low.length, fmt: num, to: '/inventory?filter=low', red: low.length > 0 },
+    { label: 'Stock value (estimate)', value: Math.round(stockValue), fmt: money, to: '/inventory' },
+    { label: 'Payable to companies', value: Math.round(totalPayable), fmt: money, to: '/companies' },
+    { label: `Received in ${monthName}`, value: Math.round(monthIns.reduce((s, m) => s + moveAmount(m), 0)), fmt: money, to: '/stock?view=in' },
+    { label: `Issued in ${monthName}`, value: monthOuts.length, fmt: entries, to: '/stock?view=out' },
   ];
   const quick: [Form, string, typeof Wallet][] = [
     ['in', 'Stock IN', ArrowDownToLine],
@@ -86,6 +90,8 @@ export default function Dashboard() {
         </div>
       )}
 
+      <CloseMonthReminder onOpen={() => setForm('close')} />
+
       <div className="quick">
         {quick.map(([id, label, Icon]) => (
           <button key={id} onClick={() => setForm(id)}>
@@ -94,14 +100,14 @@ export default function Dashboard() {
         ))}
       </div>
 
-      <div className="figures">
+      <Stagger className="figures">
         {figures.map((f) => (
-          <div key={f.label} className="figure" onClick={() => nav(f.to)} role="button" tabIndex={0}>
+          <motion.button type="button" key={f.label} className="figure" onClick={() => nav(f.to)} variants={staggerItem}>
             <span>{f.label}</span>
-            <strong className={f.red ? 'red' : ''}>{f.value}</strong>
-          </div>
+            <strong className={f.red ? 'red' : ''}><CountUp value={f.value} format={f.fmt} /></strong>
+          </motion.button>
         ))}
-      </div>
+      </Stagger>
 
       <div className="two-col">
         <Box title="Recently received" actions={<button className="box-link" onClick={() => nav('/stock?view=in')}>Stock IN</button>}>
@@ -187,6 +193,7 @@ export default function Dashboard() {
       {form === 'item' && <ItemForm onClose={() => setForm(null)} />}
       {form === 'rate' && <RateForm onClose={() => setForm(null)} />}
       {form === 'adj' && <AdjustForm onClose={() => setForm(null)} />}
+      {form === 'close' && <StartNewMonthModal onClose={() => setForm(null)} />}
     </div>
   );
 }

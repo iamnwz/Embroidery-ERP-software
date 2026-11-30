@@ -16,6 +16,8 @@ export interface TableDef {
   nums?: string[];
   /** database column → app field, where the names differ */
   alias?: Record<string, string>;
+  /** table added by a later database update: if it is not there yet the app still opens */
+  optional?: boolean;
 }
 
 export const TABLES: TableDef[] = [
@@ -74,6 +76,7 @@ export const TABLES: TableDef[] = [
     cols: ['customer_id', 'order_id', 'date', 'kind', 'side', 'amount', 'method', 'reference', 'note'],
     nums: ['amount'],
   },
+  { key: 'closings', table: 'month_closings', cols: ['through_date', 'summary', 'closed_at'], optional: true },
 ];
 
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());

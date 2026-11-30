@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
+import { EASE, quick } from './ui/motion';
 import type { Session } from '@supabase/supabase-js';
-import { LogIn, UserPlus, RefreshCw } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
+import { BRAND, BrandMark, HoopArt, StitchLoader, Wordmark } from './Brand';
 import { demoMode, supabase, supabaseConfigured } from '../lib/supabase';
 import { buildSeed } from '../data/seed';
 import { hydrate, loadAll, startSync, stopSync } from '../store/cloud';
@@ -64,6 +67,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, [load]);
 
+  // demo only: look at the login / loading screens without a database (#/?preview=login or loading)
+  if (demoMode && /preview=login/.test(window.location.hash)) return <LoginScreen preview />;
+  if (demoMode && /preview=loading/.test(window.location.hash)) return <Splash status="Loading your records…" />;
   if (demoMode)
     return phase === 'ready' ? (
       <>
@@ -73,47 +79,59 @@ export function AuthGate({ children }: { children: ReactNode }) {
     ) : null;
   if (!supabaseConfigured) {
     return (
-      <Centered>
-        <h1>Database not connected</h1>
-        <p className="muted">
+      <Splash title="Database not connected">
+        <p className="splash-msg">
           Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to the <code>.env</code> file (or the hosting settings) and restart.
         </p>
-      </Centered>
+      </Splash>
     );
   }
   if (phase === 'checking' || phase === 'loading')
     return (
-      <Centered>
-        <div className="spinner" aria-hidden />
-        <p className="muted">{phase === 'loading' ? 'Loading your records…' : 'Starting…'}</p>
-      </Centered>
+      <Splash status={phase === 'loading' ? 'Loading your records…' : 'Opening…'} />
     );
   if (phase === 'loadError')
     return (
-      <Centered>
-        <h1>Could not load records</h1>
-        <p className="muted">{loadError || 'Please check the internet connection.'}</p>
+      <Splash title="Could not load your records">
+        <p className="splash-msg">{loadError || 'Please check the internet connection.'}</p>
         <div className="row" style={{ justifyContent: 'center' }}>
           <button className="btn btn-primary" onClick={async () => { const { data } = await supabase!.auth.getSession(); if (data.session) load(data.session); }}><RefreshCw size={16} /> Try again</button>
           <button className="btn" onClick={() => supabase!.auth.signOut()}>Log out</button>
         </div>
-      </Centered>
+      </Splash>
     );
   if (phase === 'signedOut') return <LoginScreen />;
   return <>{children}</>;
 }
 
-function Centered({ children }: { children: ReactNode }) {
+/** Loading / message screen: wordmark, a running stitch and one line of status */
+function Splash({ status, title, children }: { status?: string; title?: string; children?: ReactNode }) {
   return (
-    <div className="auth-page">
-      <div className="auth-card" style={{ textAlign: 'center' }}>{children}</div>
+    <div className="splash">
+      <motion.div className="splash-inner" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE }}>
+        <BrandMark size={58} />
+        <Wordmark size="xl" />
+        {title ? (
+          <div className="splash-box">
+            <h2>{title}</h2>
+            {children}
+          </div>
+        ) : (
+          <>
+            <StitchLoader />
+            <p className="splash-status" role="status">{status}</p>
+          </>
+        )}
+      </motion.div>
+      <footer className="splash-foot">Stock · Orders · Production · Accounts</footer>
     </div>
   );
 }
 
 /* ---------- login / first-time setup ---------- */
-function LoginScreen() {
-  const [mode, setMode] = useState<'checking' | 'login' | 'setup'>('checking');
+function LoginScreen({ preview = false }: { preview?: boolean }) {
+  const [mode, setMode] = useState<'checking' | 'login' | 'setup'>(preview ? 'login' : 'checking');
+  const [show, setShow] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -122,6 +140,7 @@ function LoginScreen() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (preview) return;
     supabase!.rpc('owner_exists').then(({ data, error: e }) => {
       if (e) {
         setMode('login');
@@ -133,6 +152,7 @@ function LoginScreen() {
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setError('');
+    if (preview) return setError('Preview only — no database in demo mode.');
     if (mode === 'setup') {
       if (password.length < 8) return setError('Password must be at least 8 characters.');
       if (password !== confirm) return setError('The two passwords do not match.');
@@ -161,47 +181,78 @@ function LoginScreen() {
   };
 
   return (
-    <div className="auth-page">
-      <form className="auth-card" onSubmit={submit}>
-        <div className="auth-mark" aria-hidden>E</div>
-        <h1>{mode === 'setup' ? 'Create owner account' : 'Log in'}</h1>
-        <p className="muted">
-          {mode === 'setup'
-            ? 'First time here. Choose the email and password the owner will use to log in. Only one account can be created.'
-            : 'Embroidery factory records'}
-        </p>
-        {mode === 'checking' ? (
-          <div className="spinner" aria-hidden />
-        ) : (
-          <div className="stack" style={{ gap: 12, textAlign: 'left' }}>
-            {mode === 'setup' && (
+    <div className="login">
+      <aside className="login-art">
+        <div className="login-art-top">
+          <BrandMark size={40} light />
+          <span>Owner access</span>
+        </div>
+        <HoopArt />
+        <div className="login-art-text">
+          <Wordmark size="xl" light />
+          <p>Stock, machines, orders, production and accounts of the factory — kept in one place, saved online.</p>
+        </div>
+      </aside>
+
+      <main className="login-main">
+        <div className="login-brand-sm">
+          <BrandMark size={40} />
+          <Wordmark size="sm" />
+        </div>
+        <motion.form className="login-form" onSubmit={submit} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: EASE, delay: 0.05 }}>
+          <span className="login-kicker">{BRAND.full}</span>
+          <h1>{mode === 'setup' ? 'Create the owner account' : 'Welcome back'}</h1>
+          <p className="login-lead">
+            {mode === 'setup'
+              ? 'First time here. Choose the email and password the owner will use. Only one account can be created.'
+              : 'Log in to open the factory records.'}
+          </p>
+          {mode === 'checking' ? (
+            <div className="login-checking"><StitchLoader /></div>
+          ) : (
+            <div className="login-fields">
+              {mode === 'setup' && (
+                <label className="field">
+                  <span className="field-label">Factory name</span>
+                  <input className="input" value={factory} onChange={(e) => setFactory(e.target.value)} placeholder={BRAND.full} />
+                </label>
+              )}
               <label className="field">
-                <span className="field-label">Factory name</span>
-                <input className="input" value={factory} onChange={(e) => setFactory(e.target.value)} placeholder="e.g. Gulshan Embroidery Works" />
+                <span className="field-label">Email</span>
+                <span className="login-input">
+                  <Mail size={17} />
+                  <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="owner@example.com" />
+                </span>
               </label>
-            )}
-            <label className="field">
-              <span className="field-label">Email</span>
-              <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-            </label>
-            <label className="field">
-              <span className="field-label">Password</span>
-              <input className="input" type="password" autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            {mode === 'setup' && (
               <label className="field">
-                <span className="field-label">Password again</span>
-                <input className="input" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                <span className="field-label">Password</span>
+                <span className="login-input">
+                  <LockKeyhole size={17} />
+                  <input className="input" type={show ? 'text' : 'password'} autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} required value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <button type="button" className="login-eye" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'}>
+                    {show ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </span>
               </label>
-            )}
-            {error && <div className="auth-error">{error}</div>}
-            <button className="btn btn-primary auth-submit" disabled={busy}>
-              {mode === 'setup' ? <UserPlus size={16} /> : <LogIn size={16} />}
-              {busy ? 'Please wait…' : mode === 'setup' ? 'Create account' : 'Log in'}
-            </button>
-          </div>
-        )}
-      </form>
+              {mode === 'setup' && (
+                <label className="field">
+                  <span className="field-label">Password again</span>
+                  <input className="input" type={show ? 'text' : 'password'} autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                </label>
+              )}
+              {error && (
+                <motion.div className="auth-error" role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={quick}>
+                  {error}
+                </motion.div>
+              )}
+              <button className="btn btn-primary login-submit" disabled={busy}>
+                {busy ? 'Please wait…' : mode === 'setup' ? <><UserPlus size={17} /> Create account</> : <>Log in <ArrowRight size={17} /></>}
+              </button>
+            </div>
+          )}
+          <p className="login-foot"><ShieldCheck size={14} /> Private to the factory owner · records are saved securely online</p>
+        </motion.form>
+      </main>
     </div>
   );
 }

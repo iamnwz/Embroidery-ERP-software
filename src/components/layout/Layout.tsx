@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
+import { PageFade, spring } from '../ui/motion';
+import { BrandMark } from '../Brand';
 import { Home, Boxes, ArrowLeftRight, Building2, Tags, TrendingUp, FileText, Settings, Menu, FileSpreadsheet, LogOut, ClipboardList, Factory, Users, HardHat, Receipt } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { GlobalSearch } from '../GlobalSearch';
@@ -52,12 +55,13 @@ export function Layout() {
   useEffect(() => setOpen(false), [loc.pathname]);
   const current = [...NAV, { to: '/settings', label: 'Settings' }].find((i) => (i.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(i.to)));
   const name = factoryName || 'Embroidery Factory';
+  const reduce = useReducedMotion();
 
   return (
     <div className={`app ${open ? 'nav-open' : ''}`}>
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden>{name.trim().charAt(0).toUpperCase()}</span>
+          <BrandMark size={34} />
           <div>
             <strong>{name}</strong>
             <span>Stock, orders & staff</span>
@@ -69,8 +73,13 @@ export function Layout() {
             <div key={to} className="nav-entry">
               {section && <div className="nav-section">{section.trim()}</div>}
               <NavLink to={to} end={to === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-                <Icon size={18} strokeWidth={1.8} />
-                {label}
+                {({ isActive }) => (
+                  <>
+                    {isActive && <motion.span className="nav-pill" layoutId="nav-pill" transition={reduce ? { duration: 0 } : spring} aria-hidden />}
+                    <Icon size={18} strokeWidth={1.8} />
+                    <span className="nav-label">{label}</span>
+                  </>
+                )}
               </NavLink>
             </div>
           ))}
@@ -101,7 +110,9 @@ export function Layout() {
           <strong>{current?.label}</strong>
         </header>
         <main className="content">
-          <Outlet />
+          <PageFade id={loc.pathname}>
+            <Outlet />
+          </PageFade>
         </main>
       </div>
       {exportOpen && <MonthExportModal onClose={() => setExportOpen(false)} />}

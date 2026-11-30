@@ -7,7 +7,7 @@ import { Calc, Field, FormButtons, Modal, NumInput, Select, confirmAction } from
 import { notify } from './ui/toast';
 import { ItemPicker } from './ItemPicker';
 import { useStore } from '../store/store';
-import { byId, companyAccounts, itemLabel, moveAmount, ratesFor, round2, stockAfter, stockByItem, suggestRate } from '../store/selectors';
+import { byId, companyAccounts, itemLabel, moveAmount, ratesFor, round2, stockAfter, stockByItem, suggestRate, closedLock } from '../store/selectors';
 import { ALL_FIELDS, FIELD_LABELS, PAYMENT_METHODS, UNITS } from '../config';
 import { fmtDate, money, num, today, uid } from '../lib/format';
 import type { Category, Company, CompanyEntry, FieldKey, Item, Move, Rate } from '../types';
@@ -100,6 +100,7 @@ export function StockInForm({ move, itemId, companyId, onClose }: { move?: Move;
     if (!f.itemId) return notify('Please choose the item', 'error');
     if (!f.qty || f.qty <= 0) return notify('Please enter the quantity', 'error');
     if (f.rate === '' || f.rate < 0) return notify('Please enter the rate', 'error');
+    if (closedLock(db, f.date, move?.date)) return notify(closedLock(db, f.date, move?.date), 'error');
     if (move && stockAfter(db, f.itemId, { ...draft, id: move.id }) < 0) return notify('This change would make the stock go below zero (later OUT entries already used it).', 'error');
     if (move && move.itemId !== f.itemId && stockAfter(db, move.itemId, undefined, move.id) < 0) return notify('Cannot move this entry to another item: the old item’s stock would go below zero.', 'error');
     const rec: Move = { id: move?.id ?? uid(), date: f.date, kind: 'IN', itemId: f.itemId, qty: Number(f.qty), companyId: f.companyId, billNo: f.billNo.trim() || undefined, rate: Number(f.rate), note: f.note.trim() || undefined };
@@ -173,6 +174,7 @@ export function StockOutForm({ move, itemId, onClose }: { move?: Move; itemId?: 
     if (!f.qty || f.qty <= 0) return notify('Please enter the quantity', 'error');
     if (!f.machineId) return notify('Please choose the machine this material is going to', 'error');
     if (after < 0) return notify(`Only ${num(available, 2)} in stock. Record a Stock IN or an adjustment first.`, 'error');
+    if (closedLock(db, f.date, move?.date)) return notify(closedLock(db, f.date, move?.date), 'error');
     const rec: Move = { id: move?.id ?? uid(), date: f.date, kind: 'OUT', itemId: f.itemId, qty: Number(f.qty), machineId: f.machineId, note: f.note.trim() || undefined };
     db.save('moves', rec);
     notify(`Stock OUT saved: −${num(rec.qty, 2)} ${item ? itemLabel(item, cats) : ''} → ${db.machines.find((m) => m.id === f.machineId)?.name}`);
@@ -247,6 +249,7 @@ export function AdjustForm({ move, itemId, onClose }: { move?: Move; itemId?: st
     if (kind === 'RETURN' && !f.companyId) return notify('Please choose the company the material went back to', 'error');
     if (kind === 'ADJ' && !f.note.trim()) return notify('Please write the reason (e.g. EMPTY, counting difference)', 'error');
     if (available + delta < 0) return notify(`Only ${num(available, 2)} in stock.`, 'error');
+    if (closedLock(db, f.date, move?.date)) return notify(closedLock(db, f.date, move?.date), 'error');
     const rec: Move =
       kind === 'RETURN'
         ? { id: move?.id ?? uid(), date: f.date, kind: 'RETURN', itemId: f.itemId, qty: Number(f.qty), companyId: f.companyId, billNo: f.billNo.trim() || undefined, rate: Number(f.rate) || 0, note: f.note.trim() || undefined }
@@ -335,6 +338,7 @@ export function EntryForm({ entry, companyId, kind: kindProp = 'PAYMENT', onClos
     if (!f.companyId) return notify('Please choose the company', 'error');
     if (!f.amount || f.amount <= 0) return notify('Please enter the amount', 'error');
     if (kind === 'ADJUSTMENT' && !f.note.trim()) return notify('Please write the reason for the adjustment', 'error');
+    if (closedLock(db, f.date, entry?.date)) return notify(closedLock(db, f.date, entry?.date), 'error');
     db.save('entries', {
       id: entry?.id ?? uid(),
       companyId: f.companyId,

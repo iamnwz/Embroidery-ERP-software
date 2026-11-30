@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { quick, spring } from './motion';
 import { X, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { addMonths, currentMonth, fmtMonth, today } from '../../lib/format';
 
@@ -113,12 +115,17 @@ export function Badge({ children }: { children: string }) {
 
 /* ---------- Tab / filter buttons ---------- */
 export function Chips<T extends string>({ options, value, onChange }: { options: { id: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
+  const pill = useId(); // each set of chips slides its own highlight
+  const reduce = useReducedMotion();
   return (
     <div className="chips" role="tablist">
       {options.map((o) => (
         <button key={o.id} role="tab" aria-selected={value === o.id} className={`chip ${value === o.id ? 'active' : ''}`} onClick={() => onChange(o.id)}>
-          {o.label}
-          {o.count !== undefined && <span className="chip-count">{o.count}</span>}
+          {value === o.id && <motion.span className="chip-pill" layoutId={pill} transition={reduce ? { duration: 0 } : spring} aria-hidden />}
+          <span className="chip-label">
+            {o.label}
+            {o.count !== undefined && <span className="chip-count">{o.count}</span>}
+          </span>
         </button>
       ))}
     </div>
@@ -149,9 +156,19 @@ export function PeriodChips({ value, onChange, withToday }: { value: Period; onC
 /* ---------- Modal ---------- */
 export function Modal({ title, onClose, children, footer, width = 560 }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
   useEscape(onClose);
+  const reduce = useReducedMotion();
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={title}>
+    <motion.div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()} initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+      <motion.div
+        className="modal"
+        style={{ maxWidth: width }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        initial={reduce ? false : { opacity: 0, y: 10, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={quick}
+      >
         <header className="modal-head">
           <h3>{title}</h3>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -160,8 +177,8 @@ export function Modal({ title, onClose, children, footer, width = 560 }: { title
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-foot">{footer}</footer>}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

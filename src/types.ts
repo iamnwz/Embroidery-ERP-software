@@ -207,6 +207,28 @@ export interface Expense {
   note?: string;
 }
 
+/* ======================= Month-end ======================= */
+
+/** What the app keeps about a closed month after its detail rows were cleared. */
+export interface ClosingSummary {
+  /** material & parts used per machine (Rs) - keeps Monthly Profit and Expenses right for closed months */
+  materials: { total: number; byMachine: Record<string, number>; byMachineCategory: Record<string, Record<string, number>>; unpriced: number };
+  /** last purchase rate of each item bought that month - still used to cost stock after the purchases are cleared */
+  lastRates: Record<string, number>;
+  /** how many rows were cleared */
+  cleared: { stock: number; entries: number };
+  /** figures carried into the next month (for the record) */
+  carried?: { stockValue: number; payable: number };
+}
+
+/** One closed month (id = 'YYYY-MM'). Written only by "Start new month". */
+export interface Closing {
+  id: ID;
+  throughDate: string;
+  summary: ClosingSummary;
+  closedAt?: string;
+}
+
 export interface Settings {
   factoryName: string;
   isSample: boolean;
@@ -229,4 +251,5 @@ export interface DB {
   stitches: StitchEntry[];
   attendance: Attendance[];
   expenses: Expense[];
+  closings: Closing[];
 }

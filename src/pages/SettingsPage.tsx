@@ -1,12 +1,15 @@
 import { useRef, useState } from 'react';
-import { Download, Upload, RotateCcw, Eraser, Plus } from 'lucide-react';
+import { Download, Upload, RotateCcw, Plus, CalendarCheck2, ShieldAlert } from 'lucide-react';
+import { FactoryResetModal, StartNewMonthModal } from '../components/MonthClose';
+import { lastClosedMonth } from '../store/selectors';
+import { demoMode } from '../lib/supabase';
 import { Box, Field, Modal, FormButtons, PageHeader, confirmAction } from '../components/ui';
 import { MonthExportButton } from '../components/MonthExport';
 import { notify } from '../components/ui/toast';
 import { getDB, useStore } from '../store/store';
 import { ALL_FIELDS, FIELD_LABELS } from '../config';
 import { downloadBlob } from '../lib/files';
-import { today, uid } from '../lib/format';
+import { fmtMonth, today, uid } from '../lib/format';
 import type { Category, DB, FieldKey } from '../types';
 
 export default function SettingsPage() {
@@ -14,6 +17,7 @@ export default function SettingsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(db.settings.factoryName);
   const [cat, setCat] = useState<Category | 'new' | null>(null);
+  const [panel, setPanel] = useState<'month' | 'reset' | null>(null);
 
   const exportBackup = () => {
     downloadBlob(`stock-backup-${today()}.json`, new Blob([JSON.stringify(getDB(), null, 2)], { type: 'application/json' }));
@@ -82,41 +86,48 @@ export default function SettingsPage() {
           </div>
         </Box>
 
-        <Box title="Sample data">
-          <div style={{ padding: 16 }} className="stack">
-            <p className="muted" style={{ margin: 0 }}>
-              {db.settings.isSample
-                ? 'The records now in the software are SAMPLE data (made-up quantities, rates and balances). Clear them before entering your real opening stock, company and customer balances, orders, employee records and expenses. Categories and machines are kept.'
-                : 'You are working with your own records.'}
-            </p>
-            <div className="row">
-              <button
-                className="btn btn-danger"
-                onClick={async () => {
-                  if (await confirmAction('Delete all stock entries, companies, rates, customers, orders, production, payments, employees, stitch records, attendance and expenses? The item list, categories and machines are kept. Download a backup first if you may need anything.', 'Clear')) {
-                    db.clearSample();
-                    notify('Cleared — you can now enter your real records');
-                  }
-                }}
-              >
-                <Eraser size={16} /> {db.settings.isSample ? 'Clear sample data' : 'Clear all records'}
-              </button>
-              <button
-                className="btn"
-                onClick={async () => {
-                  if (await confirmAction('Replace ALL records with the starting data? Your current stock entries and quantities will be deleted; the items go back to zero stock.', 'Load sample data')) {
-                    db.resetDemo();
-                    notify('Sample data loaded');
-                  }
-                }}
-              >
-                <RotateCcw size={16} /> Load sample data
-              </button>
+        <Box title="Month-end and reset">
+          <div className="mr">
+            <div className="mr-row">
+              <div>
+                <h3>Start new month</h3>
+                <p>Closes the finished month: remaining stock becomes the new opening stock, company balances carry forward, and that month’s Stock IN / OUT and company payments are cleared after you save its Excel file. Items, companies, customers, employees, orders and everything else stay.</p>
+                {lastClosedMonth(db) && <p className="mr-meta">Last closed: <b>{fmtMonth(lastClosedMonth(db))}</b></p>}
+              </div>
+              <button className="btn btn-primary" onClick={() => setPanel('month')}><CalendarCheck2 size={16} /> Start new month</button>
             </div>
+            <div className="mr-row danger">
+              <div>
+                <h3>Factory reset</h3>
+                <p>Wipes every business record and puts the original 112-item catalogue back at zero stock. Only for starting the software from scratch.</p>
+              </div>
+              <button className="btn btn-danger-outline" onClick={() => setPanel('reset')}><ShieldAlert size={16} /> Factory reset…</button>
+            </div>
+            {demoMode && (
+              <div className="mr-row">
+                <div>
+                  <h3>Sample data (demo only)</h3>
+                  <p>Fill the demo with made-up orders, staff and expenses for trying the software.</p>
+                </div>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    if (await confirmAction('Replace ALL records with the sample data?', 'Load sample data')) {
+                      db.resetDemo();
+                      notify('Sample data loaded');
+                    }
+                  }}
+                >
+                  <RotateCcw size={16} /> Load sample data
+                </button>
+              </div>
+            )}
           </div>
         </Box>
       </div>
       {cat && <CategoryForm category={cat === 'new' ? undefined : cat} onClose={() => setCat(null)} />}
+      {panel === 'month' && <StartNewMonthModal onClose={() => setPanel(null)} />}
+      {panel === 'reset' && <FactoryResetModal onClose={() => setPanel(null)} />}
     </>
   );
 }

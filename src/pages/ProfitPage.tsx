@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { MonthPick, PageHeader, Sheet } from '../components/ui';
+import { CountUp } from '../components/ui/motion';
 import { useStore } from '../store/store';
 import { addMonths, currentMonth, fmtMonth, money, num } from '../lib/format';
 import { companyAccounts, customerAccounts, monthProfit } from '../store/selectors';
@@ -39,7 +40,7 @@ export default function ProfitPage() {
         <section className="pf-statement" aria-label={`Profit for ${fmtMonth(month)}`}>
           <button type="button" className="pf-row" onClick={() => nav('/orders')}>
             <span className="pf-label">Total billing<small>{p.orders} order{p.orders === 1 ? '' : 's'} dated in {fmtMonth(month)}</small></span>
-            <span className="pf-amt">{money(p.billing)}</span>
+            <span className="pf-amt"><CountUp value={p.billing} format={money} /></span>
             <ChevronRight size={16} className="xp-chev" />
           </button>
 
@@ -53,13 +54,13 @@ export default function ProfitPage() {
           ))}
           <div className="pf-row pf-sum">
             <span className="pf-label">Total costs</span>
-            <span className="pf-amt">{money(p.costs)}</span>
+            <span className="pf-amt"><CountUp value={p.costs} format={money} /></span>
             <span />
           </div>
 
           <div className={`pf-row pf-net ${loss ? 'loss' : 'gain'}`}>
             <span className="pf-label">{loss ? 'Net loss' : 'Net profit'}<small>billing − costs{margin !== null ? ` · ${margin}% of billing` : ''}</small></span>
-            <span className="pf-amt">{money(p.profit)}</span>
+            <span className="pf-amt"><CountUp value={p.profit} format={money} /></span>
             <span />
           </div>
           {p.unpriced > 0 && <p className="xp-warn">{p.unpriced} Stock OUT entr{p.unpriced === 1 ? 'y has' : 'ies have'} no rate, so that cost is missing. Add a rate for those items.</p>}
