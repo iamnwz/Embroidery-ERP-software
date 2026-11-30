@@ -86,7 +86,7 @@ export default function Dashboard() {
       />
       {db.settings.isSample && (
         <div className="sample-banner">
-          <b>Sample data.</b> The orders, customers, staff and expenses shown are made up for trying the software; the stock items are your own list. When you are ready, go to <button className="link-btn" onClick={() => nav('/settings')}>Settings</button> → “Clear sample data” (your items stay) and enter your real opening stock and company balances.
+          <b>Sample data.</b> The companies, stock entries, orders, customers, staff and expenses shown are made up for trying the software. When you are ready, go to <button className="link-btn" onClick={() => nav('/settings')}>Settings</button> → “Factory reset” to remove all records (the original item list stays, at zero stock), then enter your real opening stock and company balances.
         </div>
       )}
 

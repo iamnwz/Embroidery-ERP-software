@@ -1,6 +1,6 @@
 // Starting data. The stock items are the factory's real catalog (./catalog.ts) with zero stock.
 // Orders, customers, operators and expenses are SAMPLE records (made up) for trying the software;
-// Settings -> "Clear sample data" removes them and keeps the items. Dates are relative to today.
+// Settings -> "Factory reset" removes them and keeps the catalog items. Dates are relative to today.
 
 import type { Attendance, Company, Customer, DB, Employee, Expense, Machine, Order, Production, Receipt, Shift, StitchEntry } from '../types';
 import { CATALOG_CATEGORIES, catalogItems } from './catalog';
