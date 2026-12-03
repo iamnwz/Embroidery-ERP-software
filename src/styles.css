@@ -654,3 +654,27 @@ button.pf-row { cursor: pointer; border-radius: 6px; }
   .mr-row { flex-direction: column; align-items: flex-start; }
   .mc-top { flex-wrap: wrap; }
 }
+
+/* ---------- Payroll ---------- */
+.att-btns button.on.off { background: #e8f0fb; color: #1d4f91; }
+.mark.off { background: #e8f0fb; color: #1d4f91; }
+.text-warn { color: #9a4a08; display: inline-flex; }
+.pay-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 24px; padding: 6px 0 16px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.pay-totals div { display: flex; flex-direction: column; gap: 2px; }
+.pay-totals span { font-size: 12px; color: var(--muted); }
+.pay-totals strong { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pay-totals small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.pay-group { margin: 18px 0 6px; }
+.pay-group .section-title { margin-bottom: 6px; }
+.paid-cell { display: inline-flex; align-items: center; gap: 6px; }
+.paid-box { width: 20px; height: 20px; border-radius: 5px; border: 1.5px solid var(--faint); background: var(--surface); display: inline-grid; place-items: center; cursor: pointer; padding: 0; color: #fff; }
+.paid-box.on { background: var(--accent); border-color: var(--accent); }
+.paid-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+tr.row-done td { color: var(--muted); }
+.pay-working { border: 1px solid var(--border); border-radius: 10px; padding: 4px 14px; margin-bottom: 14px; font-variant-numeric: tabular-nums; }
+.pay-working div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px dashed var(--border); font-size: 14px; }
+.pay-working div:last-child { border-bottom: 0; }
+.pay-working span { color: var(--muted); }
+.pay-working .pw-sum b, .pay-working .pw-net b { font-size: 16px; }
+.pay-working .pw-net span { color: inherit; font-weight: 600; }
+@media (max-width: 720px) { .pay-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .pay-totals strong { font-size: 18px; } }

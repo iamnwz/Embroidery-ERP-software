@@ -44,6 +44,8 @@ export const emptyDB = (): DB => ({
   employees: [],
   stitches: [],
   attendance: [],
+  advances: [],
+  payroll: [],
   expenses: [],
   closings: [],
 });
@@ -94,6 +96,8 @@ export const useStore = create<Store>()((set) => ({
       employees: [],
       stitches: [],
       attendance: [],
+      advances: [],
+      payroll: [],
       expenses: [],
       closings: [],
       settings: { ...s.settings, isSample: false },

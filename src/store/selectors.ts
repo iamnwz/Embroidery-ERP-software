@@ -4,6 +4,7 @@
 
 import type { Closing, AttendanceStatus, Category, CompanyEntry, Customer, DB, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
 import { fmtDate } from '../lib/format';
+import { salaryCost } from './payroll';
 
 export function byId<T extends { id: string }>(list: T[]): Map<string, T> {
   return new Map(list.map((x) => [x.id, x]));
@@ -431,7 +432,7 @@ export function customerLedger(db: Pick<DB, 'customers' | 'orders' | 'receipts'>
 
 export const SHIFTS: Shift[] = ['DAY', 'NIGHT'];
 export const SHIFT_LABEL: Record<Shift, string> = { DAY: 'Day', NIGHT: 'Night' };
-export const ATTENDANCE_LABEL: Record<AttendanceStatus, string> = { PRESENT: 'Present', LATE: 'Late', LEAVE: 'Leave' };
+export const ATTENDANCE_LABEL: Record<AttendanceStatus, string> = { PRESENT: 'Present', LATE: 'Late', OFF: 'Off (paid)', LEAVE: 'Absent' };
 /** One stitch row per date + machine + shift; one attendance mark per employee per day */
 export const stitchId = (date: string, machineId: string, shift: Shift) => `st-${date}-${machineId}-${shift}`;
 export const attendanceId = (date: string, employeeId: string) => `at-${date}-${employeeId}`;
@@ -443,9 +444,10 @@ export interface EmployeeMonth {
   night: number;
   present: number;
   late: number;
+  off: number;
   leave: number;
 }
-const emptyMonth = (): EmployeeMonth => ({ stitches: 0, shifts: 0, day: 0, night: 0, present: 0, late: 0, leave: 0 });
+const emptyMonth = (): EmployeeMonth => ({ stitches: 0, shifts: 0, day: 0, night: 0, present: 0, late: 0, off: 0, leave: 0 });
 
 /** Per employee for one month (YYYY-MM): total stitches, shifts worked and attendance counts */
 export function employeeMonth(db: Pick<DB, 'employees' | 'stitches' | 'attendance'>, month: string) {
@@ -453,6 +455,7 @@ export function employeeMonth(db: Pick<DB, 'employees' | 'stitches' | 'attendanc
   const get = (id: string) => m.get(id) ?? (m.set(id, emptyMonth()), m.get(id)!);
   for (const s of db.stitches) {
     if (s.date.slice(0, 7) !== month) continue;
+    if (!s.employeeId) continue; // no operator: not anyone's stitches
     const a = get(s.employeeId);
     a.stitches += s.stitches;
     a.shifts++;
@@ -464,6 +467,7 @@ export function employeeMonth(db: Pick<DB, 'employees' | 'stitches' | 'attendanc
     const a = get(r.employeeId);
     if (r.status === 'PRESENT') a.present++;
     else if (r.status === 'LATE') a.late++;
+    else if (r.status === 'OFF') a.off++;
     else a.leave++;
   }
   return m;
@@ -540,13 +544,16 @@ export interface MonthProfit {
   billing: number; // customer orders dated in the month (cancelled ones excluded)
   orders: number;
   /** every kind of cost as its own line - operator salaries can be added here later */
-  lines: { key: 'materials' | 'expenses'; label: string; amount: number }[];
+  lines: { key: 'materials' | 'expenses' | 'salaries'; label: string; amount: number }[];
   costs: number;
   profit: number;
   unpriced: number; // Stock OUT entries with no rate at all (their cost is missing)
 }
 
-export function monthProfit(db: Pick<DB, 'orders' | 'moves' | 'rates' | 'items' | 'expenses'> & { closings?: Closing[] }, month: string): MonthProfit {
+export function monthProfit(
+  db: Pick<DB, 'orders' | 'moves' | 'rates' | 'items' | 'expenses'> & { closings?: Closing[] } & Partial<Pick<DB, 'employees' | 'stitches' | 'attendance' | 'advances' | 'payroll'>>,
+  month: string,
+): MonthProfit {
   const orders = db.orders.filter((o) => o.date.slice(0, 7) === month && o.status !== 'Cancelled');
   const billing = round2(orders.reduce((s, o) => s + orderBilled(o), 0));
   const outs = outCosts(db, month);
@@ -554,6 +561,11 @@ export function monthProfit(db: Pick<DB, 'orders' | 'moves' | 'rates' | 'items' 
   const lines: MonthProfit['lines'] = [
     { key: 'materials', label: 'Machine expenses (material & parts used)', amount: round2(sumCost(outs) + (closed?.summary.materials.total ?? 0)) },
     { key: 'expenses', label: 'Daily expenses', amount:sumCost(db.expenses.filter((e) => e.date.slice(0, 7) === month)) },
+    {
+      key: 'salaries',
+      label: 'Staff salaries (operators, helpers, fixed staff)',
+      amount: db.employees ? salaryCost({ employees: db.employees, stitches: db.stitches ?? [], attendance: db.attendance ?? [], advances: db.advances, payroll: db.payroll }, month) : 0,
+    },
   ];
   const costs = sumCost(lines);
   return { billing, orders: orders.length, lines, costs, profit: round2(billing - costs), unpriced: outs.filter((o) => o.basis === 'none').length + (closed?.summary.materials.unpriced ?? 0) };

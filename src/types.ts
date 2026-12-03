@@ -158,6 +158,12 @@ export interface Receipt {
 
 export type Shift = 'DAY' | 'NIGHT';
 
+/** How a person is paid:
+ *   STITCH  operators — stitches ÷ 100,000 × rate per lakh (+ bonus for every shift of 4 lakh or more)
+ *   DAILY   helpers / croppers — (present + paid off days) × rate per day
+ *   FIXED   fixed monthly salary */
+export type PayType = 'STITCH' | 'DAILY' | 'FIXED';
+
 export interface Employee {
   id: ID;
   name: string;
@@ -168,6 +174,8 @@ export interface Employee {
   joinDate?: string;
   active: boolean;
   notes?: string;
+  payType?: PayType;
+  payRate?: number; // Rs per lakh stitches / per day / per month (the usual rate; each month keeps its own)
 }
 
 /** Stitches made on one machine in one shift on one day (one row of the PRODUCTION sheet).
@@ -177,13 +185,14 @@ export interface StitchEntry {
   date: string;
   machineId: ID;
   shift: Shift;
-  employeeId: ID; // operator
+  employeeId?: ID; // operator; empty = ran with no operator (the "X" shifts): stitches count, no stitch wages
   design?: string; // design / code running
   stitches: number; // full number, e.g. 445000
   note?: string;
 }
 
-export type AttendanceStatus = 'PRESENT' | 'LATE' | 'LEAVE';
+/** PRESENT and LATE are days worked. OFF = approved day off, paid. LEAVE = absent, not paid. */
+export type AttendanceStatus = 'PRESENT' | 'LATE' | 'OFF' | 'LEAVE';
 
 /** One attendance mark per employee per day (id = date + employee). */
 export interface Attendance {
@@ -191,6 +200,31 @@ export interface Attendance {
   date: string;
   employeeId: ID;
   status: AttendanceStatus;
+  note?: string;
+}
+
+/** Money given to a worker before salary day. Deducted from that month's pay. */
+export interface Advance {
+  id: ID;
+  employeeId: ID;
+  date: string;
+  amount: number;
+  method?: string;
+  note?: string;
+}
+
+/** One person's pay for one month (id = pay-YYYY-MM-employee). Days, stitches and advances are
+ *  counted from the records; only what has to be typed is kept here. */
+export interface PayrollEntry {
+  id: ID;
+  month: string; // YYYY-MM
+  employeeId: ID;
+  rate?: number; // rate used this month (empty = the employee's usual rate)
+  bonus?: number; // operators: empty = automatic (Rs 100 per shift of 4 lakh or more)
+  extra?: number; // extra bonus (E-B / Bonus-2)
+  paid: boolean;
+  paidDate?: string;
+  paidAmount?: number; // net amount when it was marked paid
   note?: string;
 }
 
@@ -250,6 +284,8 @@ export interface DB {
   employees: Employee[];
   stitches: StitchEntry[];
   attendance: Attendance[];
+  advances: Advance[];
+  payroll: PayrollEntry[];
   expenses: Expense[];
   closings: Closing[];
 }

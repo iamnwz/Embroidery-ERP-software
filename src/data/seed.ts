@@ -2,7 +2,7 @@
 // Orders, customers, operators and expenses are SAMPLE records (made up) for trying the software;
 // Settings -> "Factory reset" removes them and keeps the catalog items. Dates are relative to today.
 
-import type { Attendance, Company, Customer, DB, Employee, Expense, Machine, Order, Production, Receipt, Shift, StitchEntry } from '../types';
+import type { Advance, Attendance, Company, Customer, DB, Employee, Expense, Machine, Order, Production, Receipt, Shift, StitchEntry } from '../types';
 import { CATALOG_CATEGORIES, catalogItems } from './catalog';
 import { addDays, toISODate } from '../lib/format';
 import { attendanceId, stitchId } from '../store/selectors';
@@ -105,7 +105,7 @@ function buildOrderSeed(T: string): Pick<DB, 'customers' | 'orders' | 'productio
 
 /** Sample operators with daily stitch production (per machine + shift) and attendance, made up,
  *  laid out like the PRODUCTION sheet: two operators per machine (day / night) and one helper. */
-function buildStaffSeed(T: string): Pick<DB, 'employees' | 'stitches' | 'attendance'> {
+function buildStaffSeed(T: string): Pick<DB, 'employees' | 'stitches' | 'attendance' | 'advances' | 'payroll'> {
   const r = rng(2911); // separate random stream
   const slot = (machineId: string, shift: Shift) => ({ machineId, shift });
   const ops: [string, string, ReturnType<typeof slot> | null][] = [
@@ -119,7 +119,7 @@ function buildStaffSeed(T: string): Pick<DB, 'employees' | 'stitches' | 'attenda
     ['e8', 'FAHAD', slot('m4', 'NIGHT')],
     ['e9', 'SHAHID', null],
   ];
-  const employees: Employee[] = ops.map(([id, name, sl]) => ({ id, name, role: sl ? 'Operator' : 'Helper', machineId: sl?.machineId, shift: sl?.shift, joinDate: '2025-08-01', active: true }));
+  const employees: Employee[] = ops.map(([id, name, sl]) => ({ id, name, role: sl ? 'Operator' : 'Helper', machineId: sl?.machineId, shift: sl?.shift, joinDate: '2025-08-01', active: true, payType: sl ? 'STITCH' : 'DAILY', payRate: sl ? 300 : 800 }));
   const designs = ['D-131 Mirror Neck', 'D-138 Bridal Kali', 'D-142 Gota Daman', 'D-150 Zari Phool', '1507 Jaal', 'Border 22'];
   const stitches: StitchEntry[] = [];
   const attendance: Attendance[] = [];
@@ -145,7 +145,11 @@ function buildStaffSeed(T: string): Pick<DB, 'employees' | 'stitches' | 'attenda
     }
     day = addDays(day, 1);
   }
-  return { employees, stitches, attendance };
+  const advances: Advance[] = employees.flatMap((e, i) => [
+    { id: `ad${i * 2 + 1}`, employeeId: e.id, date: addDays(T, -20 - i), amount: 5000 + i * 1000, method: 'Cash' },
+    { id: `ad${i * 2 + 2}`, employeeId: e.id, date: addDays(T, -8 - (i % 5)), amount: 3000, method: 'Cash' },
+  ]);
+  return { employees, stitches, attendance, advances, payroll: [] };
 }
 
 /** Sample daily expenses (made up) from the start of last month up to yesterday. */

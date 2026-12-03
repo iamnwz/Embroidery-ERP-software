@@ -209,7 +209,7 @@ export function FactoryResetModal({ onClose }: { onClose: () => void }) {
     ['Companies and their payments', db.companies.length + db.entries.length],
     ['Rate list', db.rates.length],
     ['Customers, orders, production, customer payments', db.customers.length + db.orders.length + db.production.length + db.receipts.length],
-    ['Employees, stitches, attendance', db.employees.length + db.stitches.length + db.attendance.length],
+    ['Employees, stitches, attendance, advances, payroll', db.employees.length + db.stitches.length + db.attendance.length + db.advances.length + db.payroll.length],
     ['Expenses', db.expenses.length],
     ['Closed-month records', db.closings.length],
   ];

@@ -28,7 +28,7 @@ export default function ProfitPage() {
     [db],
   );
 
-  const lineLink: Record<string, string> = { materials: `/expenses?month=${month}&machine=all`, expenses: `/expenses?month=${month}` };
+  const lineLink: Record<string, string> = { materials: `/expenses?month=${month}&machine=all`, expenses: `/expenses?month=${month}`, salaries: `/employees?tab=payroll&month=${month}` };
   const loss = p.profit < 0;
   const margin = p.billing > 0 ? Math.round((p.profit / p.billing) * 100) : null;
 
@@ -104,7 +104,7 @@ export default function ProfitPage() {
       </section>
 
       <p className="pf-note">
-        Billing counts customer orders on their order date (cancelled orders left out). Costs are machine material &amp; parts used plus daily expenses; operator salaries will be added as another cost line. Payments to companies are not a cost here — material is counted when it is used.
+        Billing counts customer orders on their order date (cancelled orders left out). Costs are machine material &amp; parts used, daily expenses and the month’s gross staff salaries (advances are not a cost — they are part of the salary). Payments to companies are not a cost here — material is counted when it is used.
       </p>
     </>
   );

@@ -49,8 +49,17 @@ export const TABLES: TableDef[] = [
   {
     key: 'employees',
     table: 'employees',
-    cols: ['name', 'designation', 'phone', 'machine_id', 'shift', 'join_date', 'active', 'notes'],
+    cols: ['name', 'designation', 'phone', 'machine_id', 'shift', 'join_date', 'active', 'notes', 'pay_type', 'pay_rate'],
+    nums: ['pay_rate'],
     alias: { designation: 'role' },
+  },
+  { key: 'advances', table: 'staff_advances', cols: ['employee_id', 'date', 'amount', 'method', 'note'], nums: ['amount'], optional: true },
+  {
+    key: 'payroll',
+    table: 'payroll',
+    cols: ['month', 'employee_id', 'rate', 'bonus', 'extra', 'paid', 'paid_date', 'paid_amount', 'note'],
+    nums: ['rate', 'bonus', 'extra', 'paid_amount'],
+    optional: true,
   },
   { key: 'stitches', table: 'stitch_production', cols: ['date', 'machine_id', 'shift', 'employee_id', 'design', 'stitches', 'note'], nums: ['stitches'] },
   { key: 'attendance', table: 'attendance', cols: ['date', 'employee_id', 'status', 'note'] },

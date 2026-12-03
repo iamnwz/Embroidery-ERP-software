@@ -1,17 +1,20 @@
 // Forms for machine operators: employee details and the daily entry sheet
-// (stitches per machine + shift, and attendance). No salary rules yet.
+// (stitches per machine + shift, and attendance). Pay is worked out in ../store/payroll.
 
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Field, FormButtons, Modal, Select, confirmAction } from './ui';
+import { Field, FormButtons, Modal, NumInput, Select, confirmAction } from './ui';
 import { notify } from './ui/toast';
 import { useStore } from '../store/store';
 import { ATTENDANCE_LABEL, SHIFTS, SHIFT_LABEL, attendanceId, stitchId } from '../store/selectors';
 import { addDays, fmtDate, num, today, uid } from '../lib/format';
-import type { AttendanceStatus, Employee, Shift } from '../types';
+import type { AttendanceStatus, Employee, PayType, Shift } from '../types';
+import { PAY_TYPE_LABEL, RATE_UNIT } from '../store/payroll';
 
+/** Select value for a shift that ran without an operator */
+const NO_OP = '__none__';
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'LEAVE'];
+const STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'OFF', 'LEAVE'];
 
 /** Stitches are typed in thousands, like the production sheet: 445 → 445,000 */
 export const fromThousands = (v: number) => Math.round(v * 1000);
@@ -30,10 +33,13 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
     joinDate: employee?.joinDate ?? '',
     active: employee?.active ?? true,
     notes: employee?.notes ?? '',
+    payType: (employee?.payType ?? '') as PayType | '',
+    payRate: (employee?.payRate ?? '') as number | '',
   });
   const save = () => {
     if (!f.name.trim()) return notify('Please enter the name', 'error');
-    if (db.employees.some((e) => e.id !== employee?.id && same(e.name, f.name))) return notify('An employee with this name already exists.', 'error');
+    if (db.employees.some((e) => e.id !== employee?.id && same(e.name, f.name))) return notify('An employee with this name already exists. Add something to tell them apart, e.g. AHMED (OFFICE).', 'error');
+    if (f.payType && (f.payRate === '' || f.payRate < 0)) return notify('Enter the pay rate', 'error');
     db.save('employees', {
       id: employee?.id ?? uid(),
       name: f.name.trim(),
@@ -44,14 +50,16 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
       joinDate: f.joinDate || undefined,
       active: f.active,
       notes: f.notes.trim() || undefined,
+      payType: f.payType || undefined,
+      payRate: f.payType && f.payRate !== '' ? f.payRate : undefined,
     });
     notify(employee ? 'Employee saved' : 'Employee added');
     onClose();
   };
   const del = async () => {
     if (!employee) return;
-    if (db.stitches.some((s) => s.employeeId === employee.id) || db.attendance.some((a) => a.employeeId === employee.id))
-      return notify('This employee has production or attendance records. Switch “Working here” off instead.', 'error');
+    if (db.stitches.some((s) => s.employeeId === employee.id) || db.attendance.some((a) => a.employeeId === employee.id) || db.advances.some((a) => a.employeeId === employee.id) || db.payroll.some((p) => p.employeeId === employee.id))
+      return notify('This employee has production, attendance or pay records. Switch “Working here” off instead.', 'error');
     if (await confirmAction(`Delete ${employee.name}?`)) {
       db.remove('employees', employee.id);
       onClose();
@@ -64,7 +72,19 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
           <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. HARIS" autoFocus={!employee} />
         </Field>
         <Field label="Work">
-          <input className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} placeholder="Operator, Helper…" />
+          <input className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} placeholder="Operator, Helper, Cropping…" list="staff-roles" />
+          <datalist id="staff-roles">{['Operator', 'Helper', 'Cropping', 'Supervisor', 'Designer', 'Guard', 'Office'].map((r) => <option key={r} value={r} />)}</datalist>
+        </Field>
+        <Field label="Paid">
+          <Select
+            value={f.payType}
+            onChange={(v) => setF({ ...f, payType: v as PayType | '' })}
+            placeholder="— not set —"
+            options={(['STITCH', 'DAILY', 'FIXED'] as PayType[]).map((t) => ({ value: t, label: PAY_TYPE_LABEL[t] }))}
+          />
+        </Field>
+        <Field label={f.payType ? `Rate (Rs ${RATE_UNIT[f.payType]})` : 'Rate'} hint={f.payType === 'STITCH' ? 'e.g. 300 = Rs 300 for every 1,00,000 stitches' : undefined}>
+          <NumInput value={f.payRate} onChange={(v) => setF({ ...f, payRate: v })} />
         </Field>
         <Field label="Usual machine">
           <Select value={f.machineId} onChange={(v) => setF({ ...f, machineId: v })} placeholder="— none —" options={db.machines.filter((m) => m.active || m.id === f.machineId).map((m) => ({ value: m.id, label: m.name }))} />
@@ -118,7 +138,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
   const dayMarks = db.attendance.filter((a) => a.date === date);
   const machines = db.machines.filter((m) => m.active || dayStitches.some((s) => s.machineId === m.id));
   const staff = db.employees.filter((e) => e.active || dayMarks.some((a) => a.employeeId === e.id) || dayStitches.some((s) => s.employeeId === e.id));
-  const operators = [...staff].sort((a, b) => a.name.localeCompare(b.name)).map((e) => ({ value: e.id, label: e.name }));
+  const operators = [{ value: NO_OP, label: 'No operator (not paid)' }, ...[...staff].sort((a, b) => a.name.localeCompare(b.name)).map((e) => ({ value: e.id, label: e.name }))];
   const designs = [...new Set([...db.stitches.map((s) => s.design ?? ''), ...db.orders.map((o) => o.design)].filter(Boolean))].sort();
 
   const [slots, setSlots] = useState<Slot[]>(() =>
@@ -130,7 +150,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
           key: `${m.id}|${shift}`,
           machineId: m.id,
           shift,
-          employeeId: saved?.employeeId ?? usual?.id ?? '',
+          employeeId: saved ? (saved.employeeId ?? NO_OP) : (usual?.id ?? ''),
           design: saved?.design ?? '',
           thousands: saved ? toThousands(saved.stitches) : ('' as number | ''),
         };
@@ -155,7 +175,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
       if (s.thousands === '') continue;
       if (s.thousands < 0) return notify(`${name(s)}: stitches cannot be negative`, 'error');
       if (s.thousands >= MAX_THOUSANDS) return notify(`${name(s)}: type stitches in thousands — 445 means 445,000`, 'error');
-      if (!s.employeeId) return notify(`${name(s)}: choose the operator`, 'error');
+      if (!s.employeeId) return notify(`${name(s)}: choose the operator (or “No operator”)`, 'error');
     }
     for (const s of slots) {
       const id = stitchId(date, s.machineId, s.shift);
@@ -164,7 +184,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
         if (existing) db.remove('stitches', existing.id);
         continue;
       }
-      db.save('stitches', { id: existing?.id ?? id, date, machineId: s.machineId, shift: s.shift, employeeId: s.employeeId, design: s.design.trim() || undefined, stitches: fromThousands(s.thousands), note: existing?.note });
+      db.save('stitches', { id: existing?.id ?? id, date, machineId: s.machineId, shift: s.shift, employeeId: s.employeeId === NO_OP ? undefined : s.employeeId, design: s.design.trim() || undefined, stitches: fromThousands(s.thousands), note: existing?.note });
     }
     for (const e of staff) {
       const existing = db.attendance.find((a) => a.date === date && a.employeeId === e.id);

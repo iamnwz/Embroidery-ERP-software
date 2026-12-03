@@ -201,6 +201,8 @@ export function applyFactoryReset(db: DB): DB {
     employees: [],
     stitches: [],
     attendance: [],
+    advances: [],
+    payroll: [],
     expenses: [],
     closings: [],
   };

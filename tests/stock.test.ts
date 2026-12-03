@@ -41,6 +41,8 @@ function fixture(): DB {
     employees: [{ id: 'haris', name: 'HARIS', machineId: 'm1', shift: 'DAY', active: true }],
     stitches: [],
     attendance: [],
+    advances: [],
+    payroll: [],
     expenses: [],
     closings: [],
   };
@@ -369,7 +371,7 @@ test('Monthly stitches and attendance per employee; one entry per machine + shif
   s().save('attendance', { id: attendanceId('2026-11-02', 'haris'), date: '2026-11-02', employeeId: 'haris', status: 'LATE' });
   s().save('attendance', { id: attendanceId('2026-11-02', 'haris'), date: '2026-11-02', employeeId: 'haris', status: 'LEAVE' });
   const m = employeeMonth(s(), '2026-11').get('haris')!;
-  assert.deepEqual(m, { stitches: 962000, shifts: 3, day: 2, night: 1, present: 1, late: 0, leave: 1 });
+  assert.deepEqual(m, { stitches: 962000, shifts: 3, day: 2, night: 1, present: 1, late: 0, off: 0, leave: 1 });
   assert.equal(stock(), 0); // no effect on stock or money
 });
 
@@ -453,7 +455,7 @@ test('Monthly profit = order billing - (material used + expenses), only for that
   s().save('expenses', { id: 'e1', date: '2026-11-03', category: 'Diesel / Generator', amount: 4500 });
   s().save('expenses', { id: 'e2', date: '2026-10-30', category: 'Rent', amount: 60000 });
   const p = monthProfit(s(), '2026-11');
-  assert.deepEqual(p.lines.map((l) => [l.key, l.amount]), [['materials', 1100], ['expenses', 4500]]);
+  assert.deepEqual(p.lines.map((l) => [l.key, l.amount]), [['materials', 1100], ['expenses', 4500], ['salaries', 0]]);
   assert.deepEqual([p.billing, p.orders, p.costs, p.profit, p.unpriced], [54000, 1, 5600, 48400, 0]);
   // paying the company is not a cost (material is counted when used)
   s().save('entries', { id: 'p1', companyId: 'arshad', date: '2026-11-15', kind: 'PAYMENT', side: 'DEBIT', amount: 5000, method: 'Cash' });
