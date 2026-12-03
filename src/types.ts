@@ -263,6 +263,24 @@ export interface Closing {
   closedAt?: string;
 }
 
+/** Every detail row of a closed month, kept in the database so the yearly Excel file can always be
+ *  made again after "Start new month" cleared those rows from the working data (id = 'YYYY-MM'). */
+export interface ArchiveData {
+  v: 1;
+  moves: Move[]; // Stock IN / OUT / returns of the month
+  entries: CompanyEntry[]; // company payments / adjustments of the month
+  /** opening stock and company balances as they were before this close (only on the last month closed together) */
+  items?: { id: ID; old: number }[];
+  companies?: { id: ID; old: number; oldDate?: string }[];
+  /** the items and companies these rows refer to, as they were (in case one is deleted later) */
+  snap: { items: Item[]; companies: Company[] };
+}
+
+export interface MonthArchive {
+  id: ID;
+  data: ArchiveData;
+}
+
 export interface Settings {
   factoryName: string;
   isSample: boolean;
@@ -288,4 +306,5 @@ export interface DB {
   payroll: PayrollEntry[];
   expenses: Expense[];
   closings: Closing[];
+  archives: MonthArchive[];
 }

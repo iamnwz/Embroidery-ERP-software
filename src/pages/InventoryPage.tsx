@@ -55,12 +55,13 @@ export default function InventoryPage() {
       ];
   const cols: Col<Item>[] = [
     ...fieldCols,
-    { label: 'Opening', num: true, cell: (i) => <span className="muted">{num(lines.get(i.id)?.opening ?? 0, 2)}</span> },
+    { label: 'Opening', num: true, phoneHide: true, cell: (i) => <span className="muted">{num(lines.get(i.id)?.opening ?? 0, 2)}</span> },
     { label: 'IN', num: true, cell: (i) => (lines.get(i.id)?.in ? <span className="text-green">+{num(lines.get(i.id)!.in, 2)}</span> : <span className="muted">—</span>) },
     { label: 'OUT', num: true, cell: (i) => (lines.get(i.id)?.out ? `−${num(lines.get(i.id)!.out, 2)}` : <span className="muted">—</span>) },
     {
       label: 'Other',
       num: true,
+      phoneHide: true,
       cell: (i) => {
         const l = lines.get(i.id);
         const o = (l?.adjust ?? 0) - (l?.returned ?? 0);
@@ -78,9 +79,9 @@ export default function InventoryPage() {
         </span>
       ),
     },
-    { label: 'Rate', num: true, cell: (i) => { const v = vrate(i); return v.rate ? <span title={`Latest ${v.basis} rate`}>{num(v.rate, 2)}</span> : <span className="muted">—</span>; } },
+    { label: 'Rate', num: true, phoneHide: true, cell: (i) => { const v = vrate(i); return v.rate ? <span title={`Latest ${v.basis} rate`}>{num(v.rate, 2)}</span> : <span className="muted">—</span>; } },
     { label: 'Value', num: true, cell: (i) => num(bal(i) * vrate(i).rate), total: () => num(totalValue) },
-    { label: 'Company', cell: (i) => <span className="muted">{companies.get(i.companyId ?? '')?.name}</span> },
+    { label: 'Company', phoneHide: true, cell: (i) => <span className="muted">{companies.get(i.companyId ?? '')?.name}</span> },
     {
       label: ' ',
       cell: (i) => (
@@ -139,7 +140,7 @@ export default function InventoryPage() {
           onChange={setView}
         />
       </div>
-      <Sheet cols={cols} rows={rows} onRowClick={(i) => setRegister(i.id)} rowClass={(i) => (i.active ? '' : 'row-off')} empty={q ? 'No item matches your search.' : view === 'LOW' ? 'No item is low right now.' : 'No items yet — click “Add item”.'} />
+      <Sheet cols={cols} rows={rows} dense onRowClick={(i) => setRegister(i.id)} rowClass={(i) => (i.active ? '' : 'row-off')} empty={q ? 'No item matches your search.' : view === 'LOW' ? 'No item is low right now.' : 'No items yet — click “Add item”.'} />
       <p className="hint-line">
         Balance = Opening + IN − OUT ± Other (returns and corrections). Value = Balance × the latest purchase rate (or rate-list / opening rate if never bought) — an estimate only. Click a row for the item’s full history.
       </p>

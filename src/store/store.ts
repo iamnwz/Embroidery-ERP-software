@@ -48,6 +48,7 @@ export const emptyDB = (): DB => ({
   payroll: [],
   expenses: [],
   closings: [],
+  archives: [],
 });
 
 const dataOnly = (s: Store): DB => {
@@ -63,7 +64,7 @@ export const useStore = create<Store>()((set) => ({
   ...emptyDB(),
 
   save: (key, record) => {
-    // a closed month is locked: its entries were folded into the opening figures (its Excel file is the record)
+    // a closed month is locked: its entries were folded into the opening figures (the closed-month archive keeps the detail)
     if (key === 'moves' || key === 'entries') {
       const s = useStore.getState();
       const rec = record as { id: string; date: string };
@@ -100,6 +101,7 @@ export const useStore = create<Store>()((set) => ({
       payroll: [],
       expenses: [],
       closings: [],
+      archives: [],
       settings: { ...s.settings, isSample: false },
     })),
   importData: (db) => set(() => ({ ...emptyDB(), ...db, settings: { ...emptyDB().settings, ...db.settings } })),

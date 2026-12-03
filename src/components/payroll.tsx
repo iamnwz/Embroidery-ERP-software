@@ -133,7 +133,7 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
         list.length ? (
           <section key={title} className="pay-group">
             <h3 className="section-title">{title} <span className="muted small">· {hint}</span></h3>
-            <Sheet cols={cols} rows={list} onRowClick={(r) => onOpen(r.id)} rowClass={(r) => (r.paid ? 'row-done' : '')} />
+            <Sheet cols={cols} rows={list} dense onRowClick={(r) => onOpen(r.id)} rowClass={(r) => (r.paid ? 'row-done' : '')} />
           </section>
         ) : null,
       )}

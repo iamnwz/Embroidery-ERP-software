@@ -4,7 +4,7 @@ import { FactoryResetModal, StartNewMonthModal } from '../components/MonthClose'
 import { lastClosedMonth } from '../store/selectors';
 import { demoMode } from '../lib/supabase';
 import { Box, Field, Modal, FormButtons, PageHeader, confirmAction } from '../components/ui';
-import { MonthExportButton } from '../components/MonthExport';
+import { YearExportButton } from '../components/YearExport';
 import { notify } from '../components/ui/toast';
 import { getDB, useStore } from '../store/store';
 import { ALL_FIELDS, FIELD_LABELS } from '../config';
@@ -68,10 +68,10 @@ export default function SettingsPage() {
           </div>
         </Box>
 
-        <Box title="Month-end Excel file">
+        <Box title="Yearly Excel record">
           <div style={{ padding: 16 }} className="stack">
-            <p className="muted" style={{ margin: 0 }}>Download one month’s stock statement, Stock IN / OUT, machine usage, company balances, payments and rate list as one Excel file to keep on your computer.</p>
-            <div className="row"><MonthExportButton primary label="Download month-end Excel" /></div>
+            <p className="muted" style={{ margin: 0 }}>One Excel file per year with a tab for every month (Nov 26, Dec 26 …). Each month’s profit, stock, companies, customers & orders, staff pay and expenses are on one sheet, top to bottom. Closed months are included in full.</p>
+            <div className="row"><YearExportButton primary label="Download yearly Excel" /></div>
           </div>
         </Box>
 
@@ -91,7 +91,7 @@ export default function SettingsPage() {
             <div className="mr-row">
               <div>
                 <h3>Start new month</h3>
-                <p>Closes the finished month: remaining stock becomes the new opening stock, company balances carry forward, and that month’s Stock IN / OUT and company payments are cleared after you save its Excel file. Items, companies, customers, employees, orders and everything else stay.</p>
+                <p>Closes the finished month: remaining stock becomes the new opening stock, company balances carry forward, and that month’s Stock IN / OUT and company payments are moved into the closed-month record (still in the yearly Excel). Items, companies, customers, employees, orders and everything else stay.</p>
                 {lastClosedMonth(db) && <p className="mr-meta">Last closed: <b>{fmtMonth(lastClosedMonth(db))}</b></p>}
               </div>
               <button className="btn btn-primary" onClick={() => setPanel('month')}><CalendarCheck2 size={16} /> Start new month</button>

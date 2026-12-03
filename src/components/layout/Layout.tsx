@@ -3,10 +3,10 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { PageFade, spring } from '../ui/motion';
 import { BrandMark } from '../Brand';
-import { Home, Boxes, ArrowLeftRight, Building2, Tags, TrendingUp, FileText, Settings, Menu, FileSpreadsheet, LogOut, ClipboardList, Factory, Users, HardHat, Receipt } from 'lucide-react';
+import { Home, Boxes, ArrowLeftRight, Building2, Tags, TrendingUp, FileText, Settings, Menu, FileSpreadsheet, LogOut, ClipboardList, Factory, Users, HardHat, Receipt, LayoutGrid } from 'lucide-react';
 import { useStore } from '../../store/store';
 import { GlobalSearch } from '../GlobalSearch';
-import { MonthExportModal } from '../MonthExport';
+import { YearExportModal } from '../YearExport';
 import { supabase } from '../../lib/supabase';
 import { flush, hasUnsaved, useSaveStatus } from '../../store/cloud';
 import { confirmAction } from '../ui';
@@ -47,6 +47,32 @@ export const NAV = [
   { to: '/reports', label: 'Reports', icon: FileText, section: ' ' },
 ];
 
+/** Phones: the screens used every day, one tap away at the bottom of the screen */
+const TABS = [
+  { to: '/', label: 'Home', icon: Home },
+  { to: '/inventory', label: 'Inventory', icon: Boxes },
+  { to: '/stock', label: 'Stock', icon: ArrowLeftRight },
+  { to: '/orders', label: 'Orders', icon: ClipboardList },
+  { to: '/employees', label: 'Staff', icon: HardHat },
+];
+
+function BottomNav({ onMore, moreActive }: { onMore: () => void; moreActive: boolean }) {
+  return (
+    <nav className="bottom-nav" aria-label="Main">
+      {TABS.map(({ to, label, icon: Icon }) => (
+        <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
+          <Icon size={21} strokeWidth={1.9} />
+          <span>{label}</span>
+        </NavLink>
+      ))}
+      <button type="button" className={moreActive ? 'active' : ''} onClick={onMore}>
+        <LayoutGrid size={21} strokeWidth={1.9} />
+        <span>More</span>
+      </button>
+    </nav>
+  );
+}
+
 export function Layout() {
   const factoryName = useStore((s) => s.settings.factoryName);
   const [open, setOpen] = useState(false);
@@ -56,6 +82,7 @@ export function Layout() {
   const current = [...NAV, { to: '/settings', label: 'Settings' }].find((i) => (i.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(i.to)));
   const name = factoryName || 'Embroidery Factory';
   const reduce = useReducedMotion();
+  const inTabs = TABS.some((t) => (t.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(t.to)));
 
   return (
     <div className={`app ${open ? 'nav-open' : ''}`}>
@@ -87,7 +114,7 @@ export function Layout() {
         <div className="nav-foot">
           <button className="nav-item nav-export" onClick={() => setExportOpen(true)}>
             <FileSpreadsheet size={17} strokeWidth={1.8} />
-            Month-end Excel
+            Yearly Excel
           </button>
           <NavLink to="/settings" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
             <Settings size={16} strokeWidth={1.8} />
@@ -115,7 +142,8 @@ export function Layout() {
           </PageFade>
         </main>
       </div>
-      {exportOpen && <MonthExportModal onClose={() => setExportOpen(false)} />}
+      <BottomNav onMore={() => setOpen(true)} moreActive={!inTabs} />
+      {exportOpen && <YearExportModal onClose={() => setExportOpen(false)} />}
     </div>
   );
 }

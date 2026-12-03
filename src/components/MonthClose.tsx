@@ -6,7 +6,8 @@ import { getDB, useStore } from '../store/store';
 import { flush, hydrate, loadAll, startSync, stopSync } from '../store/cloud';
 import { supabase } from '../lib/supabase';
 import { downloadBlob } from '../lib/files';
-import { downloadMonthExcel } from '../lib/downloadMonthExcel';
+import { downloadYearExcel } from '../lib/downloadYearExcel';
+import { exportChoices, monthTab } from '../lib/yearMonths';
 import { applyFactoryReset, applyRollover, closableMonths, closeError, factoryResetPayload, planRollover, rolloverPayload, type RolloverPlan } from '../lib/monthClose';
 import { lastClosedMonth } from '../store/selectors';
 import { fmtMonth, money, num, today } from '../lib/format';
@@ -46,16 +47,19 @@ export function StartNewMonthModal({ onClose }: { onClose: () => void }) {
     );
   }
 
-  const needExcel = plan.months.length ? plan.months : [];
-  const allSaved = needExcel.every((m) => saved.has(m));
+  // the yearly file(s) holding the months being closed — a safety copy before anything is cleared
+  const needExcel = [...new Set(plan.months.map((m) => m.slice(0, 4)))];
+  const allSaved = needExcel.every((y) => saved.has(y));
   const clearing = plan.stock.length + plan.entries.length;
   const by = (k: string) => plan.stock.filter((m) => m.kind === k).length;
 
-  const excel = async (m: string) => {
-    setBusyExcel(m);
+  const excel = async (year: string) => {
+    setBusyExcel(year);
     try {
-      const name = await downloadMonthExcel(getDB(), m);
-      setSaved((s) => new Set(s).add(m));
+      const choice = exportChoices(getDB()).find((c) => c.key === year);
+      if (!choice) throw new Error(`No records in ${year}`);
+      const name = await downloadYearExcel(getDB(), choice);
+      setSaved((s) => new Set(s).add(year));
       notify(`Saved ${name}`);
     } catch (e) {
       console.error(e);
@@ -72,6 +76,9 @@ export function StartNewMonthModal({ onClose }: { onClose: () => void }) {
       const fresh = planRollover(getDB(), month); // re-check against the latest data
       backup(`backup-before-closing-${month}`);
       if (supabase) {
+        // the closed-month records must have somewhere to go before anything is cleared
+        const check = await supabase.from('month_archives').select('id', { count: 'exact', head: true });
+        if (check.error) throw check.error;
         const { error } = await supabase.rpc('close_months', { p: rolloverPayload(fresh) });
         if (error) throw error;
         await reload();
@@ -97,7 +104,7 @@ export function StartNewMonthModal({ onClose }: { onClose: () => void }) {
         <>
           <label className="mc-sure">
             <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} disabled={!allSaved} />
-            <span>I have saved the Excel file{needExcel.length > 1 ? 's' : ''} and checked the figures</span>
+            <span>I have saved the yearly Excel file{needExcel.length > 1 ? 's' : ''} and checked the figures</span>
           </label>
           <span className="spacer" />
           <button className="btn" onClick={onClose} disabled={working}>Cancel</button>
@@ -128,14 +135,14 @@ export function StartNewMonthModal({ onClose }: { onClose: () => void }) {
 
         <ol className="mc-steps">
           <li className={allSaved ? 'done' : ''}>
-            <div className="mc-step-head"><span className="mc-num">{allSaved ? <Check size={14} /> : 1}</span> Save the month-end Excel file{needExcel.length > 1 ? 's' : ''}</div>
+            <div className="mc-step-head"><span className="mc-num">{allSaved ? <Check size={14} /> : 1}</span> Save the yearly Excel file{needExcel.length > 1 ? 's' : ''}</div>
             {needExcel.length ? (
               <>
-                <p className="mc-note">The entries cleared below are kept only in this file. Download it now and keep it safe — it cannot be made again for a closed month.</p>
+                <p className="mc-note">A copy of the year so far, with a tab for {plan.months.map(monthTab).join(', ')}. Every entry cleared below is also kept in the database as a closed-month record, so this file can be downloaded again any time from “Yearly Excel” — keep this copy safe as well.</p>
                 <div className="mc-excel">
-                  {needExcel.map((m) => (
-                    <button key={m} className={`btn ${saved.has(m) ? 'btn-done' : 'btn-primary'}`} onClick={() => excel(m)} disabled={!!busyExcel}>
-                      {saved.has(m) ? <Check size={15} /> : <FileSpreadsheet size={15} />} {busyExcel === m ? 'Making file…' : `${fmtMonth(m)} Excel`}{saved.has(m) ? ' — saved' : ''}
+                  {needExcel.map((y) => (
+                    <button key={y} className={`btn ${saved.has(y) ? 'btn-done' : 'btn-primary'}`} onClick={() => excel(y)} disabled={!!busyExcel}>
+                      {saved.has(y) ? <Check size={15} /> : <FileSpreadsheet size={15} />} {busyExcel === y ? 'Making file…' : `${y} Excel`}{saved.has(y) ? ' — saved' : ''}
                     </button>
                   ))}
                 </div>
@@ -158,13 +165,13 @@ export function StartNewMonthModal({ onClose }: { onClose: () => void }) {
                 <Row label="Returns to companies" value={num(by('RETURN'))} />
                 <Row label="Stock OUT to machines" value={num(by('OUT'))} />
                 <Row label="Company payments & adjustments" value={num(plan.entries.length)} />
-                <Row label="Total" value={plural(clearing, 'entry', 'entries')} strong sub="All of them are in the Excel file above" />
+                <Row label="Total" value={plural(clearing, 'entry', 'entries')} strong sub="Kept as the closed-month record — still in the yearly Excel" />
               </Group>
               <Group tone="keep" title="Kept as they are">
                 <Row label="Items, categories, machines, rate list" value={`${num(plan.carried.items)} items`} />
                 <Row label="Companies, customers, employees" value={`${num(plan.carried.companies)} · ${num(plan.carried.customers)} · ${num(plan.kept.employees)}`} />
                 <Row label="Open orders" value={num(plan.kept.openOrders)} sub="Pending, in production and completed-not-delivered" />
-                <Row label="Not in the Excel file yet" value={plural(plan.kept.orders + plan.kept.production + plan.kept.receipts + plan.kept.expenses + plan.kept.stitches + plan.kept.attendance + plan.kept.adjustments, 'record')} sub={`Orders ${num(plan.kept.orders)}, production ${num(plan.kept.production)}, customer payments ${num(plan.kept.receipts)}, expenses ${num(plan.kept.expenses)}, stitches ${num(plan.kept.stitches)}, attendance ${num(plan.kept.attendance)}, stock adjustments ${num(plan.kept.adjustments)} — kept until the final Excel export includes them`} />
+                <Row label="Everything else" value={plural(plan.kept.orders + plan.kept.production + plan.kept.receipts + plan.kept.expenses + plan.kept.stitches + plan.kept.attendance + plan.kept.adjustments, 'record')} sub={`Orders ${num(plan.kept.orders)}, production ${num(plan.kept.production)}, customer payments ${num(plan.kept.receipts)}, expenses ${num(plan.kept.expenses)}, stitches ${num(plan.kept.stitches)}, attendance ${num(plan.kept.attendance)}, stock adjustments ${num(plan.kept.adjustments)} — stay in the app as they are`} />
               </Group>
             </div>
           </li>
@@ -287,7 +294,7 @@ export function CloseMonthReminder({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="mc-reminder">
       <CalendarCheck2 size={18} />
-      <span><b>{fmtMonth(months[months.length - 1])}</b> has ended. Save its Excel file and start the new month to carry stock and balances forward.</span>
+      <span><b>{fmtMonth(months[months.length - 1])}</b> has ended. Save the yearly Excel and start the new month to carry stock and balances forward.</span>
       <button className="btn btn-sm" onClick={onOpen}>Start new month</button>
     </div>
   );

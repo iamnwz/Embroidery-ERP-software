@@ -36,7 +36,22 @@ export interface Col<T> {
   num?: boolean;
   total?: (rows: T[]) => ReactNode;
   className?: (row: T) => string;
+  /** the column used as the card title on phones (default: Item / Name / Description, else the first) */
+  primary?: boolean;
+  /** left out of the phone card (detail that is still in the full table on a computer) */
+  phoneHide?: boolean;
 }
+
+const TITLE_COLS = ['Item', 'Name', 'Description'];
+const titleCol = (cols: { label: string; primary?: boolean }[]) => {
+  const marked = cols.findIndex((c) => c.primary);
+  if (marked >= 0) return marked;
+  const named = cols.findIndex((c) => TITLE_COLS.includes(c.label));
+  return named >= 0 ? named : 0;
+};
+
+/* On phones each row is shown as a card (see "Phone" in styles.css): the title column on top,
+   every other column as a small label with its value. Desktop keeps the plain table. */
 export function Sheet<T extends { id: string }>({
   cols,
   rows,
@@ -44,6 +59,7 @@ export function Sheet<T extends { id: string }>({
   empty = 'No records yet',
   numbered = true,
   rowClass,
+  dense,
 }: {
   cols: Col<T>[];
   rows: T[];
@@ -51,11 +67,15 @@ export function Sheet<T extends { id: string }>({
   empty?: string;
   numbered?: boolean;
   rowClass?: (row: T) => string;
+  /** many short columns (a day × machine grid): smaller cards on phones */
+  dense?: boolean;
 }) {
   const hasTotal = cols.some((c) => c.total) && rows.length > 0;
+  const tc = titleCol(cols);
+  const cls = (c: Col<T>, j: number) => `${c.num ? 'num' : ''} ${j === tc ? 'cell-primary' : ''} ${c.phoneHide ? 'phone-hide' : ''}`;
   return (
     <div className="sheet-wrap">
-      <table className={`sheet ${numbered ? '' : 'no-rn'}`}>
+      <table className={`sheet ${numbered ? '' : 'no-rn'} ${dense ? 'dense' : ''}`}>
         <thead>
           <tr>
             <th className="rn">#</th>
@@ -73,8 +93,8 @@ export function Sheet<T extends { id: string }>({
             rows.map((r, i) => (
               <tr key={r.id} className={`${onRowClick ? 'click' : ''} ${rowClass?.(r) ?? ''}`} onClick={onRowClick ? () => onRowClick(r) : undefined}>
                 <td className="rn">{i + 1}</td>
-                {cols.map((c) => (
-                  <td key={c.label} className={`${c.num ? 'num' : ''} ${c.className?.(r) ?? ''}`}>{c.cell(r)}</td>
+                {cols.map((c, j) => (
+                  <td key={c.label} data-label={c.label} className={`${cls(c, j)} ${c.className?.(r) ?? ''}`}>{c.cell(r)}</td>
                 ))}
               </tr>
             ))
@@ -85,7 +105,7 @@ export function Sheet<T extends { id: string }>({
             <tr>
               <td className="rn" />
               {cols.map((c, j) => (
-                <td key={c.label} className={c.num ? 'num' : ''}>{c.total ? c.total(rows) : j === 0 ? 'Total' : ''}</td>
+                <td key={c.label} data-label={c.label} className={`${c.total ? (c.num ? 'num' : '') : j === 0 ? 'tot-word' : ''} ${c.phoneHide ? 'phone-hide' : ''}`}>{c.total ? c.total(rows) : j === 0 ? 'Total' : ''}</td>
               ))}
             </tr>
           </tfoot>
@@ -158,7 +178,7 @@ export function Modal({ title, onClose, children, footer, width = 560 }: { title
   useEscape(onClose);
   const reduce = useReducedMotion();
   return (
-    <motion.div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()} initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+    <motion.div className={`overlay ${width <= 460 ? 'overlay-small' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()} initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
       <motion.div
         className="modal"
         style={{ maxWidth: width }}

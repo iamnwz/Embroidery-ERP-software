@@ -45,6 +45,7 @@ function fixture(): DB {
     payroll: [],
     expenses: [],
     closings: [],
+    archives: [],
   };
 }
 const ORDER = (over: Partial<Order> = {}): Order => ({ id: 'o1', orderNo: 'ORD-1001', date: '2026-11-10', customerId: 'noor', design: 'D-101', garment: 'Shirt', qty: 300, rate: 180, deliveryDate: '2026-11-25', status: 'Pending', ...over });
@@ -495,7 +496,7 @@ test('Stock catalog: 112 items with zero stock and no transactions; clearing sam
 
 /* ======================= Start new month / Factory reset ======================= */
 
-test('Start new month: clears only what the Excel file holds, every balance and cost stays the same', () => {
+test('Start new month: clears only stock IN / OUT and company entries (kept in the month archive), every balance and cost stays the same', () => {
   const st = s();
   st.save('rates', { id: 'r1', itemId: 'seq301', rate: 40, effectiveDate: '2026-09-01' });
   st.save('moves', IN({ id: 'a', date: '2026-10-05', qty: 100, rate: 50 }));
@@ -512,7 +513,7 @@ test('Start new month: clears only what the Excel file holds, every balance and 
   const before = getDBFromStore();
 
   const plan = planRollover(before, '2026-10');
-  assert.deepEqual(plan.stock.map((m) => m.id).sort(), ['a', 'b', 'o1', 'r']); // ADJ kept: the Excel shows only its total
+  assert.deepEqual(plan.stock.map((m) => m.id).sort(), ['a', 'b', 'o1', 'r']); // ADJ kept in the app
   assert.deepEqual(plan.entries.map((e) => e.id), ['p1']);
   assert.deepEqual(plan.months, ['2026-10']);
   const after = applyRollover(before, plan);

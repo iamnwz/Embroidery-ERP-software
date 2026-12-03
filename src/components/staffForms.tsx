@@ -230,11 +230,11 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
           <tbody>
             {slots.map((s) => (
               <tr key={s.key}>
-                <td><b>{db.machines.find((m) => m.id === s.machineId)?.name}</b></td>
-                <td>{SHIFT_LABEL[s.shift]}</td>
-                <td><Select value={s.employeeId} onChange={(v) => setSlot(s.key, { employeeId: v })} placeholder="—" options={operators} /></td>
-                <td><input className="input" list="stitch-designs" value={s.design} onChange={(e) => setSlot(s.key, { design: e.target.value })} /></td>
-                <td>
+                <td className="cell-primary" data-label="Machine"><b>{db.machines.find((m) => m.id === s.machineId)?.name}</b> <span className="phone-only muted">· {SHIFT_LABEL[s.shift]} shift</span></td>
+                <td className="desk-only" data-label="Shift">{SHIFT_LABEL[s.shift]}</td>
+                <td className="cell-wide" data-label="Operator"><Select value={s.employeeId} onChange={(v) => setSlot(s.key, { employeeId: v })} placeholder="—" options={operators} /></td>
+                <td data-label="Design / code"><input className="input" list="stitch-designs" value={s.design} onChange={(e) => setSlot(s.key, { design: e.target.value })} /></td>
+                <td data-label="Stitches (thousands)">
                   <input
                     className="input num-in"
                     type="number"
@@ -246,7 +246,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
                     onChange={(e) => setSlot(s.key, { thousands: e.target.value === '' ? '' : Number(e.target.value) })}
                   />
                 </td>
-                <td className="num">{s.thousands === '' ? <span className="muted">—</span> : num(fromThousands(s.thousands))}</td>
+                <td className="num" data-label="Stitches">{s.thousands === '' ? <span className="muted">—</span> : num(fromThousands(s.thousands))}</td>
               </tr>
             ))}
           </tbody>

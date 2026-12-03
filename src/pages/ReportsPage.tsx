@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Printer, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Chips, PageHeader, Sheet } from '../components/ui';
-import { MonthExportButton } from '../components/MonthExport';
+import { YearExportButton } from '../components/YearExport';
 import { ItemPicker } from '../components/ItemPicker';
 import { useStore } from '../store/store';
 import { byId, companyAccounts, itemLabel, itemTitle, moveAmount, moveDelta, round2, stockByItem, stockLines, valueRate } from '../store/selectors';
@@ -209,7 +209,7 @@ export default function ReportsPage() {
           <>
             <button className="btn" onClick={() => window.print()}><Printer size={16} /> Print</button>
             <button className="btn" onClick={() => downloadCSV(`${id}-${r.period === 'month' ? month : today()}.csv`, r.cols.map((c) => c.label), r.rows.map((row) => row.map((v) => v ?? '')))}><Download size={16} /> This report</button>
-            <MonthExportButton primary label="Month-end Excel (all tabs)" />
+            <YearExportButton primary label="Yearly Excel" />
           </>
         }
       />

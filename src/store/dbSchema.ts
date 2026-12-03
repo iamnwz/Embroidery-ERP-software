@@ -86,6 +86,7 @@ export const TABLES: TableDef[] = [
     nums: ['amount'],
   },
   { key: 'closings', table: 'month_closings', cols: ['through_date', 'summary', 'closed_at'], optional: true },
+  { key: 'archives', table: 'month_archives', cols: ['data'], optional: true },
 ];
 
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());

@@ -183,8 +183,8 @@ export default function EmployeesPage() {
         </span>
       </div>
       {tab === 'people' && <Sheet cols={peopleCols} rows={people} onRowClick={(e) => setOpen(e.id)} empty="No employees yet — click “Add employee”." />}
-      {tab === 'production' && <Sheet cols={prodCols} rows={dayRows} onRowClick={(r) => setDay(r.id)} numbered={false} empty="Nothing for this month." />}
-      {tab === 'attendance' && <Sheet cols={attCols} rows={dayRows} onRowClick={(r) => setDay(r.id)} numbered={false} empty="Nothing for this month." />}
+      {tab === 'production' && <Sheet cols={prodCols} rows={dayRows} onRowClick={(r) => setDay(r.id)} numbered={false} dense empty="Nothing for this month." />}
+      {tab === 'attendance' && <Sheet cols={attCols} rows={dayRows} onRowClick={(r) => setDay(r.id)} numbered={false} dense empty="Nothing for this month." />}
       {tab === 'advances' && <AdvancesView month={month} q={qMatch} onOpen={(a) => openAdvance(a)} />}
       {tab === 'payroll' && <PayrollView month={month} q={qMatch} onOpen={setPay} />}
       {pay && <PayrollForm key={pay + month} employeeId={pay} month={month} onClose={() => setPay(null)} onAdvance={openAdvance} />}

@@ -15,6 +15,7 @@ await build({
   outExtension: { '.js': '.mjs' },
   define: { 'import.meta.env': '{}' },
   logLevel: 'warning',
+  external: ['exceljs'], // loaded from node_modules (it does not bundle as ESM)
   plugins: [
     {
       name: 'fake-supabase',

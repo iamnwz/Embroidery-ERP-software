@@ -1,20 +1,21 @@
 // Month-end rollover ("Start new month") and Factory reset.
 //
-// Start new month clears only the records that the existing Month-end Excel file contains in full
-// (Stock IN / OUT / returns and company payments / adjustments). Before clearing, each one is folded
+// Start new month clears Stock IN / OUT / returns and company payments / adjustments from the working
+// data. Each cleared row is first copied into that month's archive (month_archives), so the yearly
+// Excel file can always be made again with every detail. Before clearing, each one is also folded
 // into an opening figure, so every balance in the app stays exactly the same:
 //   item opening stock     = old opening + IN − OUT − RETURN of the cleared entries
 //   company opening balance = old opening + purchases − returns − payments ± adjustments cleared
-// Everything the Excel file does not contain (orders, production, customer payments, expenses,
-// stitches, attendance, stock adjustments) is kept until the final export covers it.
+// Everything else (orders, production, customer payments, expenses, stitches, attendance, payroll,
+// stock adjustments) stays in the app as it is.
 
-import type { Closing, ClosingSummary, CompanyEntry, DB, Move } from '../types';
+import type { Closing, ClosingSummary, CompanyEntry, DB, MonthArchive, Move } from '../types';
 import { byId, companyAccounts, costBook, customerAccounts, lastClosedMonth, round2, stockByItem, stockLines, valueRate } from '../store/selectors';
 import { addDays, addMonths, currentMonth } from './format';
 import { CATALOG_CATEGORIES, catalogItems } from '../data/catalog';
 import { TABLES, toRow } from '../store/dbSchema';
 
-/** Kinds of stock entry that the Month-end Excel lists one by one (Stock IN and Stock OUT tabs). */
+/** Kinds of stock entry that are cleared (and archived) when a month is closed. */
 const EXPORTED_KINDS = new Set<Move['kind']>(['IN', 'OUT', 'RETURN']);
 
 export const monthStart = (ym: string) => `${ym}-01`;
@@ -27,13 +28,15 @@ export interface RolloverPlan {
   month: string; // last month being closed
   through: string; // its last day
   nextMonth: string;
-  /** months (oldest first) that have entries being cleared — each needs its Excel file first */
+  /** months (oldest first) that have entries being cleared (each gets its archive) */
   months: string[];
   stock: Move[];
   entries: CompanyEntry[];
   items: ItemCarry[];
   companies: CompanyCarry[];
   closings: Closing[];
+  /** every cleared row, one archive per closed month (kept in the database for the yearly Excel) */
+  archives: MonthArchive[];
   /** what is carried / kept (for the preview) */
   carried: { items: number; itemsWithStock: number; stockValue: number; payable: number; receivable: number; companies: number; customers: number };
   kept: { adjustments: number; orders: number; openOrders: number; production: number; receipts: number; expenses: number; stitches: number; attendance: number; rates: number; employees: number; machines: number };
@@ -108,8 +111,42 @@ export function planRollover(db: DB, month: string): RolloverPlan {
     };
   });
 
+  // ---- archives: every cleared row, filed under its month ----
+  // (a stray row dated in an already closed month goes with the first month closed now)
+  const fileUnder = (d: string) => (closingMonths.includes(d.slice(0, 7)) ? d.slice(0, 7) : closingMonths[0]);
+  const itemsById = byId(db.items);
+  const coById = byId(db.companies);
+  const archives: MonthArchive[] = closingMonths.map((ym) => {
+    const mv = stock.filter((m) => fileUnder(m.date) === ym);
+    const en = entries.filter((e) => fileUnder(e.date) === ym);
+    const isLast = ym === closingMonths[closingMonths.length - 1];
+    const coIds = new Set([...mv.map((m) => m.companyId ?? ''), ...en.map((e) => e.companyId), ...(isLast ? companies.map((c) => c.id) : [])]);
+    const itIds = new Set([...mv.map((m) => m.itemId), ...(isLast ? items.map((i) => i.id) : [])]);
+    return {
+      id: ym,
+      data: {
+        v: 1,
+        moves: mv,
+        entries: en,
+        ...(isLast
+          ? {
+              items: items.map((x) => ({ id: x.id, old: x.old })),
+              companies: companies.map((x) => ({ id: x.id, old: x.old, ...(coById.get(x.id)?.openingDate ? { oldDate: coById.get(x.id)!.openingDate } : {}) })),
+            }
+          : {}),
+        snap: {
+          items: [...itIds].map((id) => itemsById.get(id)).filter((x): x is NonNullable<typeof x> => !!x),
+          companies: [...coIds].map((id) => coById.get(id)).filter((x): x is NonNullable<typeof x> => !!x),
+        },
+      },
+    };
+  });
+  if (archives.reduce((n, a) => n + a.data.moves.length, 0) !== stock.length || archives.reduce((n, a) => n + a.data.entries.length, 0) !== entries.length) {
+    throw new Error('Month archive does not match the rows being cleared');
+  }
+
   // figures carried into the next month (stored with the last closing, for the record)
-  const after = applyRollover(db, { items, companies, stock, entries, closings } as RolloverPlan);
+  const after = applyRollover(db, { items, companies, stock, entries, closings, archives } as RolloverPlan);
   const st = stockByItem(after);
   const stockValue = round2(after.items.filter((i) => i.active).reduce((s, i) => s + (st.get(i.id) || 0) * valueRate(after, i).rate, 0));
   const payable = round2([...companyAccounts(after).values()].reduce((s, a) => s + Math.max(0, a.balance), 0));
@@ -128,6 +165,7 @@ export function planRollover(db: DB, month: string): RolloverPlan {
     items,
     companies,
     closings,
+    archives,
     carried: {
       items: db.items.length,
       itemsWithStock: db.items.filter((i) => (stockNow.get(i.id) || 0) !== 0).length,
@@ -166,6 +204,7 @@ export function applyRollover(db: DB, plan: RolloverPlan): DB {
     moves: db.moves.filter((m) => !gone.has(m.id)),
     entries: db.entries.filter((e) => !goneE.has(e.id)),
     closings: [...db.closings, ...plan.closings],
+    archives: [...(db.archives ?? []), ...plan.archives],
   };
 }
 
@@ -178,6 +217,7 @@ export function rolloverPayload(plan: RolloverPlan) {
     items: plan.items,
     companies: plan.companies,
     closings: plan.closings.map((c) => ({ id: c.id, through: c.throughDate, summary: c.summary })),
+    archives: plan.archives.map((a) => ({ id: a.id, data: a.data })),
   };
 }
 
@@ -205,6 +245,7 @@ export function applyFactoryReset(db: DB): DB {
     payroll: [],
     expenses: [],
     closings: [],
+    archives: [],
   };
 }
 
@@ -221,7 +262,7 @@ export function factoryResetPayload() {
 /** Short, plain message for a database error */
 export function closeError(e: unknown) {
   const msg = e instanceof Error ? e.message : (e as { message?: string })?.message ?? String(e);
-  if (/close_months|factory_reset|function .* does not exist|schema cache/i.test(msg) && /not|find|exist/i.test(msg)) return 'The database needs the month-end update first (supabase/migrations/20261130000007_month_close.sql). Nothing was changed.';
+  if (/month_archives|close_months|factory_reset|function .* does not exist|schema cache/i.test(msg) && /not|find|exist/i.test(msg)) return 'The database needs the month-end update first (supabase/migrations/20261204000009_month_archives.sql). Nothing was changed.';
   if (msg.includes('ALREADY_CLOSED')) return 'This month is already closed. Nothing was changed.';
   if (msg.includes('CHANGED')) return 'Records changed while you were looking at the preview (another device or a late save). Nothing was changed — reload the page and try again.';
   return `Could not finish: ${msg}. Nothing was changed.`;

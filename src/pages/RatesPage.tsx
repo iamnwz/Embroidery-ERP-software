@@ -44,7 +44,7 @@ export default function RatesPage() {
 
   const cols: Col<Row>[] = [
     { label: 'Item', cell: (l) => <span className="muted">{catName(l)}</span> },
-    { label: 'Description', cell: (l) => <span className="strong">{desc(l)}</span> },
+    { label: 'Description', primary: true, cell: (l) => <span className="strong">{desc(l)}</span> },
     { label: 'Company', cell: (l) => (l.companyId ? cname(l) : <span className="muted">Any</span>) },
     { label: 'GAZ', cell: (l) => l.current.gaz ?? '' },
     { label: 'Current rate', num: true, cell: (l) => <span className="strong text-green">{num(l.current.rate, 2)}</span> },

@@ -678,3 +678,167 @@ tr.row-done td { color: var(--muted); }
 .pay-working .pw-sum b, .pay-working .pw-net b { font-size: 16px; }
 .pay-working .pw-net span { color: inherit; font-weight: 600; }
 @media (max-width: 720px) { .pay-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .pay-totals strong { font-size: 18px; } }
+
+/* ---------- Yearly Excel popup ---------- */
+.year-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.tab-list span.tab-summary { background: var(--accent); color: #fff; }
+.part-list { margin: 0; padding-left: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 20px; font-size: 13.5px; color: var(--text-2); }
+
+/* =====================================================================
+   Phone, held upright (portrait). Desktop and tablet layouts above stay as they are.
+   - a tab bar at the bottom for the daily screens, "More" opens the full menu
+   - every table turns into cards: the item / name on top, each column as a small label + value
+   - forms and popups fill the screen with Save / Cancel always at the bottom
+   - 44px touch targets and 16px text in fields (phones do not zoom in while typing)
+   ===================================================================== */
+.bottom-nav, .phone-only { display: none; }
+
+@media (max-width: 720px) {
+  body { font-size: 14.5px; }
+  .desk-only { display: none !important; }
+  .phone-only { display: inline; }
+  .content { padding: 14px 14px calc(86px + env(safe-area-inset-bottom)); }
+  .topbar { height: 52px; padding: 0 10px 0 6px; padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); }
+  .topbar strong { font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar { width: min(300px, 86vw); padding-bottom: env(safe-area-inset-bottom); }
+
+  /* bottom tab bar */
+  .bottom-nav {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+    background: rgba(255, 255, 255, 0.96); backdrop-filter: saturate(1.4) blur(12px); border-top: 1px solid var(--grid);
+    padding: 0 4px env(safe-area-inset-bottom);
+  }
+  .bottom-nav a, .bottom-nav button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 60px; min-width: 0;
+    border: 0; background: none; padding: 0; color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 600; text-decoration: none;
+    letter-spacing: 0.01em; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .bottom-nav svg { color: var(--faint); transition: color 0.15s var(--ease), transform 0.15s var(--ease); }
+  .bottom-nav .active { color: var(--accent); }
+  .bottom-nav .active svg { color: var(--accent); transform: translateY(-1px); }
+  .bottom-nav span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app.nav-open .bottom-nav { visibility: hidden; }
+  .toast-host { left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .toast { max-width: none; }
+
+  /* touch-sized controls */
+  .input, select.input, textarea.input, .search input, .login .input { font-size: 16px; height: 44px; }
+  textarea.input { height: auto; min-height: 80px; }
+  .btn { height: 42px; padding: 0 14px; }
+  .btn-sm { height: 36px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .chip { height: 36px; padding: 0 13px; }
+  .chips { width: 100%; }
+  .mbtn { height: 44px; flex: 1 1 64px; }
+  .inout button { height: 44px; }
+
+  /* page heading and toolbars */
+  .page-header { margin-bottom: 14px; gap: 10px; }
+  .page-header h1 { font-size: 24px; }
+  .page-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: calc(100% + 28px); margin: 0 -14px; padding: 2px 14px 4px; }
+  .page-actions::-webkit-scrollbar, .chips::-webkit-scrollbar { display: none; }
+  .page-actions > * { flex-shrink: 0; }
+  .toolbar { gap: 8px; margin-bottom: 12px; }
+  .toolbar > .spacer { display: none; }
+  .toolbar .month-pick, .xp-bar .month-pick { flex: 1 1 100%; justify-content: space-between; }
+  .toolbar .summary { flex: 1 1 100%; }
+  .page-intro { margin-top: -8px; }
+  .quick button { height: 46px; }
+  .figure strong { font-size: 21px; }
+
+  /* ---- tables become cards ---- */
+  .sheet-wrap { overflow: visible; border: 0; background: transparent; }
+  table.sheet, .sheet tbody, .sheet tfoot { display: block; width: 100%; }
+  .sheet thead { display: none; }
+  .sheet tbody tr, .sheet tfoot tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 14px; padding: 12px 14px; margin-bottom: 8px;
+    border: 1px solid var(--grid); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgba(20, 30, 25, 0.04);
+  }
+  .sheet td, .sheet tfoot td {
+    display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 1px; min-width: 0;
+    padding: 0 !important; border: 0 !important; text-align: left !important; white-space: normal; background: transparent !important; box-shadow: none !important; font-size: 14.5px;
+  }
+  .sheet td::before { content: attr(data-label); font-size: 10.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); line-height: 1.3; }
+  .sheet td.rn, .sheet td:empty, .sheet td:has(> span:empty:only-child) { display: none; }
+  .sheet td.cell-primary { grid-column: 1 / -1; order: -1; font-size: 15.5px; font-weight: 600; color: var(--text); padding-bottom: 2px !important; }
+  .sheet td.cell-primary::before { display: none; }
+  .sheet td.cell-wide { grid-column: 1 / -1; }
+  .sheet .num { white-space: normal; }
+  .sheet .nowrap { white-space: normal; }
+  .sheet .stack-cell { line-height: 1.35; }
+  .sheet td.phone-hide { display: none; }
+  .sheet td.act { grid-column: 1 / -1; width: auto; flex-direction: row; justify-content: flex-end; gap: 6px; }
+  .sheet td.act > span { display: flex; gap: 8px; width: 100%; }
+  .sheet td.act > span .btn, .sheet td.act > .btn { flex: 1; }
+  .sheet td.act::before { display: none; }
+  .sheet td.act .btn { height: 36px; padding: 0 12px; font-size: 13.5px; }
+  .sheet td.sheet-empty { grid-column: 1 / -1; display: block; padding: 28px 8px !important; text-align: center !important; color: var(--muted); }
+  .sheet td.sheet-empty::before { display: none; }
+  .sheet tbody tr:hover td { background: transparent !important; }
+  .sheet tbody tr.click { cursor: pointer; transition: background 0.12s var(--ease), border-color 0.12s var(--ease); }
+  .sheet tbody tr.click:active { background: var(--hover); border-color: #cfe0d5; }
+  .sheet tbody tr.click:hover td:first-child { box-shadow: none; }
+  .sheet tfoot tr { background: var(--accent-soft); border-color: #cfe3d7; box-shadow: none; }
+  .sheet tfoot tr::before { content: 'Total'; grid-column: 1 / -1; font-weight: 700; font-size: 15px; }
+  .sheet tfoot td.tot-word { display: none; }
+  .sheet tfoot td { font-weight: 650; }
+  .sheet tr.row-in { border-left: 3px solid #16a34a; }
+  .sheet tr.row-out { border-left: 3px solid #dc2626; }
+  .sheet tr.row-in td:first-child, .sheet tr.row-out td:first-child { box-shadow: none !important; }
+  .sheet tr.row-strong { background: #f4f8f5; }
+  .sheet tr.selected { border-color: var(--accent); background: var(--accent-soft); }
+  .sheet tr.row-off { opacity: 0.6; }
+  .sheet tr.row-off td { opacity: 1; }
+  .sheet.dense tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; padding: 10px 12px; }
+  .sheet.dense td { font-size: 13.5px; }
+  .sheet.dense td::before { font-size: 10px; letter-spacing: 0.02em; text-transform: none; font-weight: 600; }
+  .sheet input.input, .sheet select.input { height: 44px; width: 100%; min-width: 0; max-width: none; }
+  .sheet td.num input.input { text-align: left; max-width: none; }
+
+  /* the day's stitch entry: one card per machine and shift */
+  .entry-grid tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .entry-grid .num-in { max-width: none; text-align: left; }
+  .entry-grid td.cell-primary { flex-direction: row; align-items: baseline; gap: 6px; }
+
+  /* attendance: one person per row, big buttons */
+  .att-list { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .att-row { flex-wrap: wrap; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--grid); }
+  .att-row > .strong { flex: 1 1 100%; }
+  .att-btns { width: 100%; }
+  .att-btns button { flex: 1; height: 42px; padding: 0 4px; font-size: 13.5px; }
+  .day-bar { flex-wrap: wrap; }
+  .day-bar .input { flex: 1; width: auto; }
+
+  /* popups fill the screen; small confirm dialogs slide up from the bottom */
+  .overlay { padding: 0; align-items: stretch; }
+  .modal { max-width: none !important; height: 100%; max-height: none; border-radius: 0; box-shadow: none; }
+  .modal-head { padding: calc(10px + env(safe-area-inset-top)) 8px 10px 16px; }
+  .modal-head h3 { font-size: 17px; min-width: 0; }
+  .modal-body { flex: 1; padding: 16px 16px 24px; -webkit-overflow-scrolling: touch; }
+  .modal-foot { flex-wrap: wrap; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-radius: 0; box-shadow: 0 -8px 18px -14px rgba(20, 30, 25, 0.35); }
+  .modal-foot .spacer { display: none; }
+  .modal-foot .btn { flex: 1 1 0; min-width: max-content; }
+  .modal-foot .mc-sure { flex: 1 1 100%; }
+  .overlay-small { align-items: flex-end; background: rgba(18, 26, 22, 0.4); }
+  .overlay-small .modal { height: auto; max-height: 88%; border-radius: 18px 18px 0 0; }
+
+  /* forms and calculated boxes */
+  .form { gap: 14px; }
+  .calc { gap: 8px 22px; padding: 12px 14px; }
+  .pay-working div { font-size: 14.5px; }
+  .part-list { grid-template-columns: minmax(0, 1fr); }
+  .mc-top { padding: 12px 14px; gap: 10px; }
+  .mc-month { min-width: 0; width: 100%; }
+  .mc-month-name { font-size: 19px; }
+  .mc-excel .btn { flex: 1 1 100%; }
+  .xp-grand { padding: 16px; }
+  .xp-grand strong { font-size: 21px; }
+  .pf-net .pf-amt { font-size: 23px; }
+  .xp-list button, .pf-row { padding: 14px 4px; }
+  .print-preview { height: 55vh; }
+  .gsearch-panel { top: calc(60px + env(safe-area-inset-top)); }
+  .nav .nav-item, .nav-foot .nav-item { padding-top: 10px; padding-bottom: 10px; font-size: 14.5px; }
+  .mc-reminder { flex-wrap: wrap; }
+  .mc-reminder span { flex: 1 1 calc(100% - 40px); }
+  .mc-reminder .btn { flex: 1 1 100%; }
+}

@@ -184,7 +184,7 @@ export default function ExpensesPage() {
               <ul className="xp-list">
                 {machineRows.map((m) => (
                   <li key={m.id}>
-                    <button type="button" onClick={() => (closed && !m.list.length ? notify(`${fmtMonth(month)} is closed — its day-by-day material list is in that month's Excel file.`) : setMachine(m.id === '?' ? '' : m.id))}>
+                    <button type="button" onClick={() => (closed && !m.list.length ? notify(`${fmtMonth(month)} is closed — its day-by-day material list is in the yearly Excel (that month's tab).`) : setMachine(m.id === '?' ? '' : m.id))}>
                       <span className="xp-name">
                         {m.name}
                         <small>

@@ -6,7 +6,7 @@ import { motion } from 'framer-motion';
 import { CountUp, Stagger, staggerItem } from '../components/ui/motion';
 import { CloseMonthReminder, StartNewMonthModal } from '../components/MonthClose';
 import { AdjustForm, EntryForm, ItemForm, RateForm, StockInForm, StockOutForm } from '../components/forms';
-import { MonthExportButton } from '../components/MonthExport';
+import { YearExportButton } from '../components/YearExport';
 import { useStore } from '../store/store';
 import { byId, companyAccounts, customerAccounts, isOpenOrder, isOverdue, itemTitle, lowStock, moveAmount, producedByOrder, stockByItem, valueRate } from '../store/selectors';
 import { Progress } from '../components/OrderViews';
@@ -82,7 +82,7 @@ export default function Dashboard() {
             <span className="sub">{WEEKDAYS[d.getDay()]}, {d.getDate()} {fmtMonth(month)}</span>
           </>
         }
-        actions={<MonthExportButton />}
+        actions={<YearExportButton />}
       />
       {db.settings.isSample && (
         <div className="sample-banner">

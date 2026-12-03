@@ -36,7 +36,7 @@ All records are stored in Supabase (PostgreSQL), not in the browser.
 | Customer balance | All orders (except cancelled) − all money received |
 | Supplier remaining | All purchases − all payments |
 | Salary | Monthly salary + Bonus − Advance − Deduction = Payable |
-| Monthly hisab | Sales − (Purchases + Salaries + Expenses) = Profit / Loss (in Reports and in the month-end Excel file) |
+| Monthly hisab | Sales − (Purchases + Salaries + Expenses) = Profit / Loss (in Monthly Profit and in the yearly Excel file) |
 
 The V1 hisab rules are in `monthHisab()` in `src/store/selectors.ts`:
 
@@ -45,37 +45,35 @@ The V1 hisab rules are in `monthHisab()` in `src/store/selectors.ts`:
 
 Both rules are kept simple on purpose, so they are easy to change once the owner confirms them.
 
-## Month-end Excel file
+## Yearly Excel file (the history book)
 
-You can open it from **Month-end Excel** in the menu, from the Dashboard, from Reports, or from Settings & backup.
+Open it from **Yearly Excel** in the menu, from the Dashboard, from Reports, or from Settings & backup. Choose a year (or every month) and download one `.xlsx` file, named like `Yearly-Record-2026_<Factory>.xlsx`.
 
-1. Pick the month.
-2. Download one `.xlsx` workbook, named like `Hisaab-2026-11-November_<Factory>.xlsx`.
+- A **Summary** tab comes first, with every month side by side: billing, machine material, daily expenses, salaries, profit, and the stock value, payable and receivable at each month end. Click a month name to open its tab.
+- Then there is **one tab per month** (`Nov 26`, `Dec 26`, `Jan 27` …). Each month's whole record is on that one sheet, from top to bottom:
+  1. Monthly profit summary and month-end position
+  2. Stock & inventory movement: stock statement (opening, IN, OUT, returned, adjusted, closing, value), Stock IN, Stock OUT with cost, machine-wise usage, stock corrections
+  3. Companies / suppliers: balances, and bills and payments
+  4. Customers & orders: orders booked, production by order and machine, customer accounts, payments received
+  5. Staff payroll & advances: the pay sheet, advances given, stitch production by machine
+  6. Daily expenses: by category, and every expense
 
-Tabs in the workbook:
+Totals use `SUM` formulas, and calculated columns are real formulas, so the file still adds up if a number is changed in Excel. Pages print landscape on A4.
 
-| Tab | What it holds |
-|---|---|
-| Hisaab Summary | Sales, received, purchases, salaries, expenses, total spending, profit/loss. Also orders, pieces produced, stock value, money to receive and to pay, and expenses by category. |
-| Orders | Orders booked in the month, with Total, Advance, Paid later and Balance |
-| Production | Every entry for the month, plus totals by machine and by operator |
-| Stock | Opening + IN − OUT = Closing for every item at month end, with Amount and a LOW flag |
-| Stock IN-OUT | Every stock entry in the month |
-| Purchases | Amount, Paid and Remaining |
-| Customers | Opening + Billed − Received = Closing balance, plus the money received during the month |
-| Suppliers | Opening + Purchases − Paid = Remaining, plus the payments made during the month |
-| Salaries | The month's salary sheet, with Payable |
-| Expenses | Every expense, plus totals by category |
+**Closed months stay complete.** "Start new month" clears that month's Stock IN / OUT and company payments from the working screens, so they fold into the opening stock and balances. Before clearing, it copies every one of those rows into `month_archives` in the same database step. The yearly file puts them back, so a closed month can be downloaded again in full at any time. Start new month also asks you to save the year's file first, as an extra copy.
 
-How the workbook is styled:
+The code is in `src/lib/yearExport.ts` (the workbook), `src/lib/history.ts` (closed months put back together) and `src/lib/monthClose.ts` (Start new month). The Excel library loads only when a file is made.
 
-- Arial font throughout.
-- A green header row on each tab, which stays visible when you scroll and has filter buttons.
-- Totals rows use `SUM` formulas.
-- Calculated columns (Total, Balance, Closing, Payable…) are real Excel formulas, so the file keeps adding up if a number is changed.
-- Each tab is set up to print landscape on A4.
+## On a phone
 
-The code is in `src/lib/monthExport.ts`. The Excel library is loaded only when someone exports, so it doesn't slow down the app.
+The app works on a phone held upright:
+
+- A tab bar at the bottom holds Home, Inventory, Stock, Orders and Staff. **More** opens the full menu.
+- Tables become cards: the item or name is on top, and each column shows as a small label with its value.
+- Forms and popups fill the screen, with Save and Cancel always at the bottom.
+- Fields use 16px text, so the phone does not zoom in while you type.
+
+On a computer the layout is unchanged.
 
 ## Finding things
 
