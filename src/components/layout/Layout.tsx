@@ -41,7 +41,7 @@ export const NAV = [
   { to: '/orders', label: 'Orders', icon: ClipboardList, section: 'Orders' },
   { to: '/production', label: 'Production', icon: Factory },
   { to: '/customers', label: 'Customers', icon: Users },
-  { to: '/employees', label: 'Employees', icon: HardHat, section: 'Staff' },
+  { to: '/employees', label: 'Staff & pay', icon: HardHat, section: 'Staff' },
   { to: '/expenses', label: 'Expenses', icon: Receipt, section: 'Money' },
   { to: '/profit', label: 'Monthly Profit', icon: TrendingUp },
   { to: '/reports', label: 'Reports', icon: FileText, section: ' ' },

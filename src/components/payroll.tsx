@@ -7,7 +7,7 @@ import { notify } from './ui/toast';
 import { useStore } from '../store/store';
 import { LAKH, PAY_TYPE_LABEL, RATE_UNIT, STITCH_BONUS, payFor, payrollId, payrollMonth, unpaidBefore, type PayRow } from '../store/payroll';
 import { PAYMENT_METHODS } from '../config';
-import { fmtDate, fmtMonth, fmtShort, money, num, today, uid } from '../lib/format';
+import { currentMonth, fmtDate, fmtMonth, fmtShort, money, num, today, uid } from '../lib/format';
 import { downloadCSV } from '../lib/files';
 import type { Advance, Employee, PayType, PayrollEntry } from '../types';
 
@@ -62,6 +62,7 @@ const sum = (l: PayRow[], f: (r: PayRow) => number) => num(l.reduce((s, r) => s 
 /** The pay sheet of one month, in three blocks like the salary sheet */
 export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employee) => boolean; onOpen: (employeeId: string) => void }) {
   const db = useStore();
+  const [full, setFull] = useState(false);
   const rows = useMemo(() => payrollMonth(db, month), [db, month]).filter((r) => q(r.employee));
   const earlier = useMemo(() => unpaidBefore(db, month), [db, month]);
   const by = (t?: PayType) => rows.filter((r) => r.payType === t).sort((a, b) => b.gross - a.gross || a.employee.name.localeCompare(b.employee.name));
@@ -105,10 +106,27 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
     ...money3,
   ];
 
+  /* the calm default: what was done, the rate, the pay, and what is left to hand over */
+  const plus = (r: PayRow) => r.bonus + r.extra;
+  const simple = (work: Col<PayRow>, rateLabel: string): Col<PayRow>[] => [
+    name,
+    work,
+    { label: rateLabel, num: true, cell: (r) => num(r.rate) },
+    { label: 'Bonus', num: true, cell: (r) => amt(plus(r)), total: (l) => sum(l, plus) },
+    { label: 'Pay', num: true, cell: (r) => <span className="strong" title={plus(r) ? `${num(r.base)} + bonus ${num(plus(r))}` : undefined}>{num(r.gross)}</span>, total: (l) => sum(l, (r) => r.gross) },
+    { label: 'Advances', num: true, cell: (r) => amt(r.advances), total: (l) => sum(l, (r) => r.advances) },
+    { label: 'From before', num: true, cell: (r) => (r.broughtForward ? <span className="text-danger">{num(r.broughtForward)}</span> : dash), total: (l) => sum(l, (r) => r.broughtForward) },
+    { label: 'To pay', num: true, cell: netCell, total: (l) => <b>{sum(l, (r) => r.net)}</b> },
+    { label: 'Paid', cell: (r) => <PaidBox r={r} month={month} /> },
+  ];
+  const opSimple = simple({ label: 'Stitches', num: true, cell: (r) => <span title={r.over4 ? `${r.over4} shifts of 4 lakh or more` : undefined}>{num(r.stitches)}</span>, total: (l) => sum(l, (r) => r.stitches) }, 'Rate / lakh');
+  const daySimple = simple({ label: 'Days paid', num: true, cell: (r) => <span title={`${r.present} present + ${r.off} off (paid)${r.leave ? `, ${r.leave} absent (not paid)` : ''}`}>{r.paidDays}{r.leave ? <span className="text-danger small"> ({r.leave} absent)</span> : null}</span> }, 'Rate / day');
+  const fixedSimple = simple({ label: 'Days present', num: true, cell: (r) => (r.present ? r.present : dash) }, 'Salary');
+
   const groups: [string, string, PayRow[], Col<PayRow>[]][] = [
-    ['Operators', 'Stitches ÷ 1,00,000 × rate + Rs 100 for every shift of 4 lakh or more + extra bonus', by('STITCH'), opCols],
-    ['Helpers & cropping', '(Present + paid off days) × rate per day + bonus + bonus-2', by('DAILY'), dayCols],
-    ['Fixed salary', 'Monthly salary + bonus', by('FIXED'), fixedCols],
+    ['Operators', 'paid by stitches: stitches ÷ 1,00,000 × rate + Rs 100 for every shift of 4 lakh or more', by('STITCH'), full ? opCols : opSimple],
+    ['Helpers & cropping', 'paid by the day: (present + paid off days) × rate', by('DAILY'), full ? dayCols : daySimple],
+    ['Fixed salary', 'same salary every month', by('FIXED'), full ? fixedCols : fixedSimple],
   ];
   const unset = by(undefined);
   const all = rows.filter((r) => r.payType);
@@ -118,9 +136,9 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
   return (
     <>
       <div className="pay-totals">
-        <div><span>Gross salaries</span><strong>{money(tot((r) => r.gross))}</strong></div>
+        <div><span>Total pay</span><strong>{money(tot((r) => r.gross))}</strong></div>
         <div><span>Advances given</span><strong>{money(tot((r) => r.advances))}</strong></div>
-        <div><span>Net payable</span><strong>{money(tot((r) => r.net))}</strong></div>
+        <div><span>To pay (after advances)</span><strong>{money(tot((r) => r.net))}</strong></div>
         <div><span>Still to pay</span><strong className={unpaid.length ? 'text-danger' : 'text-green'}>{money(unpaid.reduce((s, r) => s + r.net, 0))}<small>{unpaid.length ? ` · ${unpaid.length} ${unpaid.length === 1 ? 'person' : 'people'}` : ' · all paid'}</small></strong></div>
       </div>
       {earlier.length > 0 && (
@@ -129,6 +147,11 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
           {earlier.length > 6 ? ` and ${earlier.length - 6} more` : ''}.
         </p>
       )}
+      {all.length > 0 && <div className="toolbar" style={{ margin: '4px 0 6px' }}>
+        <span className="muted small">Tick “Paid” when you hand over the money. Click a name to see how the pay was worked out.</span>
+        <span className="spacer" />
+        <label className="check small"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} /> Show every column</label>
+      </div>}
       {groups.map(([title, hint, list, cols]) =>
         list.length ? (
           <section key={title} className="pay-group">
@@ -139,11 +162,11 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
       )}
       {unset.length > 0 && (
         <p className="pf-note">
-          Pay not set for {unset.map((r) => r.employee.name).join(', ')} — open the person (Employees tab → Edit employee) and choose how they are paid.
+          Pay not set for {unset.map((r) => r.employee.name).join(', ')} — open the person (Staff list → click the name → Edit details) and choose how they are paid.
         </p>
       )}
-      {all.length === 0 && unset.length === 0 && <p className="muted">No staff yet.</p>}
-      <p className="pf-note">Click a person to see the working, change this month’s rate or bonuses, or mark paid. When advances are more than the pay, the minus is taken from next month’s pay.</p>
+      {all.length === 0 && unset.length === 0 && <p className="muted">{month > currentMonth() ? 'This month has not started yet.' : 'No staff yet.'}</p>}
+      <p className="pf-note">When advances are more than the pay, the minus (red) is taken from next month’s pay automatically.</p>
     </>
   );
 }
@@ -214,7 +237,7 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
   return (
     <Modal title={`${emp.name} — pay for ${fmtMonth(month)}`} onClose={onClose} width={640} footer={<FormButtons onSave={save} onCancel={onClose} />}>
       {!t ? (
-        <p className="xp-warn">How {emp.name} is paid is not set. Open Employees → {emp.name} → Edit employee and choose the pay type and rate.</p>
+        <p className="xp-warn">How {emp.name} is paid is not set. Open Staff list → {emp.name} → Edit details and choose the pay type and rate.</p>
       ) : (
         <>
           <p className="muted small" style={{ marginTop: 0 }}>{PAY_TYPE_LABEL[t]}</p>
@@ -226,7 +249,7 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
             <div className="pw-sum"><span>Gross salary</span><b>{money(gross)}</b></div>
             <div><span>Advances this month</span><b>− {num(r.advances)}</b></div>
             {r.broughtForward !== 0 && <div><span>Still owed by worker from before</span><b className="text-danger">− {num(-r.broughtForward)}</b></div>}
-            <div className="pw-net"><span>{net < 0 ? 'Worker owes (carries to next month)' : 'Net payable'}</span><b className={net < 0 ? 'text-danger' : ''}>{money(net)}</b></div>
+            <div className="pw-net"><span>{net < 0 ? 'Worker owes (carries to next month)' : 'To pay'}</span><b className={net < 0 ? 'text-danger' : ''}>{money(net)}</b></div>
           </div>
 
           <div className="form">
@@ -257,7 +280,7 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
       <div className="toolbar" style={{ marginTop: 14, marginBottom: 6 }}>
         <h3 className="section-title" style={{ margin: 0 }}>Advances in {fmtMonth(month)}</h3>
         <span className="spacer" />
-        <button type="button" className="btn" onClick={() => onAdvance('new', emp.id)}>Add advance</button>
+        <button type="button" className="btn" onClick={() => onAdvance('new', emp.id)}>Give advance</button>
       </div>
       <Sheet
         cols={[
@@ -292,7 +315,7 @@ export function AdvancesView({ month, q, onOpen }: { month: string; q: (e: Emplo
       ]}
       rows={rows}
       onRowClick={onOpen}
-      empty="No advances this month — click “Add advance”."
+      empty="No advances this month. Give them on the daily sheet, or with “Give advance”."
     />
   );
 }
@@ -323,7 +346,7 @@ export function AdvanceForm({ advance, employeeId, onClose }: { advance?: Advanc
     }
   };
   return (
-    <Modal title={advance ? 'Edit advance' : 'Add advance'} onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={advance ? del : undefined} />}>
+    <Modal title={advance ? 'Edit advance' : 'Give advance'} onClose={onClose} width={520} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={advance ? del : undefined} />}>
       <div className="form">
         <Field label="Name">
           <Select value={f.employeeId} onChange={(v) => setF({ ...f, employeeId: v })} placeholder="— choose —" options={staff.map((e) => ({ value: e.id, label: e.name }))} />

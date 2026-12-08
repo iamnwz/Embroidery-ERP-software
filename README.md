@@ -75,6 +75,20 @@ The app works on a phone held upright:
 
 On a computer the layout is unchanged.
 
+## Staff & pay
+
+The Staff page is built for someone coming straight from the Excel sheet. It has three steps instead of many tabs:
+
+1. **Daily sheet**: every day, press **Fill today's sheet**. It has three numbered parts: (1) machines, with stitches per shift typed in thousands, (2) who came today (Present, Late, Off (paid) or Absent, with one button that marks the rest Present), and (3) advances given today. The day list shows which days are done, which are partly done, and which are not filled.
+2. **Month pay**: at month end, one table per pay type (operators, helpers & cropping, fixed salary). It shows work, rate, bonus, pay, advances, anything owed from before, and **To pay**. Tick **Paid** when the money is handed over. Click a name to see how the pay was worked out or to change this month's rate or bonus. **Show every column** brings back the full salary-sheet columns.
+3. **Staff list**: add people and set how they are paid. Click a name to see their month, edit details, give an advance or open their month pay.
+
+The pay rules are unchanged:
+
+- Stitch pay plus Rs 100 for every shift of 4 lakh or more.
+- Paid off days count as days worked; absent days are not paid.
+- Advances come off the same month's pay, and a minus carries into the next month.
+
 ## Finding things
 
 - **Search anything** (top of the menu, or press Ctrl+K) finds orders, designs, stock items, customers, suppliers, employees, expenses and production. Clicking a result opens that record.
@@ -91,7 +105,7 @@ On a computer the layout is unchanged.
 | Inventory | Tabs for All, SEQ, ZARI, THREAD, FABRIC, PARTS and Low stock. Columns: Opening, IN, OUT, Balance, Rate, Amount. Click an item to see its full IN / OUT / BALANCE record. |
 | Purchases | One row per item bought, which goes into stock automatically. The Suppliers tab shows Amount, Paid and Remaining, plus each supplier's khata. |
 | Customers | Total billed, Received and Balance, plus each customer's khata |
-| Employees / Salaries | Employee list and a monthly salary sheet |
+| Staff & pay | Three steps. **Daily sheet**: one row per day showing which days are filled. Click a day to enter stitches per machine and shift, attendance, and any advances given, all on one sheet. **Month pay**: who gets how much, with a Paid tick per person, and that month's advances below. **Staff list**: names, work, pay rates, and each person's month. The Excel-style month grids are behind “Full month grid” on the Daily sheet. |
 | Expenses | Date, Expense, Category, Amount, Notes |
 | Reports | Monthly hisab, daily sales, expenses, customer and supplier balances, current stock, low stock, stock movement, day-by-day production, salaries, orders and purchases. Each one can be printed or saved as a single CSV. |
 | Settings & backup | Factory name, backup and restore, reset the sample data, clear all data |

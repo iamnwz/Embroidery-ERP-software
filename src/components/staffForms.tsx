@@ -2,13 +2,13 @@
 // (stitches per machine + shift, and attendance). Pay is worked out in ../store/payroll.
 
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { Field, FormButtons, Modal, NumInput, Select, confirmAction } from './ui';
 import { notify } from './ui/toast';
 import { useStore } from '../store/store';
 import { ATTENDANCE_LABEL, SHIFTS, SHIFT_LABEL, attendanceId, stitchId } from '../store/selectors';
 import { addDays, fmtDate, num, today, uid } from '../lib/format';
-import type { AttendanceStatus, Employee, PayType, Shift } from '../types';
+import type { Advance, AttendanceStatus, Employee, PayType, Shift } from '../types';
 import { PAY_TYPE_LABEL, RATE_UNIT } from '../store/payroll';
 
 /** Select value for a shift that ran without an operator */
@@ -38,7 +38,7 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
   });
   const save = () => {
     if (!f.name.trim()) return notify('Please enter the name', 'error');
-    if (db.employees.some((e) => e.id !== employee?.id && same(e.name, f.name))) return notify('An employee with this name already exists. Add something to tell them apart, e.g. AHMED (OFFICE).', 'error');
+    if (db.employees.some((e) => e.id !== employee?.id && same(e.name, f.name))) return notify('Someone with this name already exists. Add something to tell them apart, e.g. AHMED (OFFICE).', 'error');
     if (f.payType && (f.payRate === '' || f.payRate < 0)) return notify('Enter the pay rate', 'error');
     db.save('employees', {
       id: employee?.id ?? uid(),
@@ -59,14 +59,14 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
   const del = async () => {
     if (!employee) return;
     if (db.stitches.some((s) => s.employeeId === employee.id) || db.attendance.some((a) => a.employeeId === employee.id) || db.advances.some((a) => a.employeeId === employee.id) || db.payroll.some((p) => p.employeeId === employee.id))
-      return notify('This employee has production, attendance or pay records. Switch “Working here” off instead.', 'error');
+      return notify('This person has production, attendance or pay records. Switch “Working here” off instead.', 'error');
     if (await confirmAction(`Delete ${employee.name}?`)) {
       db.remove('employees', employee.id);
       onClose();
     }
   };
   return (
-    <Modal title={employee ? 'Edit employee' : 'Add employee'} onClose={onClose} width={560} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={employee ? del : undefined} />}>
+    <Modal title={employee ? 'Edit details' : 'Add person'} onClose={onClose} width={560} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={employee ? del : undefined} />}>
       <div className="form">
         <Field label="Name">
           <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. HARIS" autoFocus={!employee} />
@@ -119,7 +119,16 @@ interface Slot {
   thousands: number | '';
 }
 
-/** Everything of one day on one screen: stitches for every machine and shift, then attendance. */
+/** An advance given on this day (cash handed over with the daily sheet) */
+interface AdvDraft {
+  key: string;
+  saved?: Advance;
+  employeeId: string;
+  amount: number | '';
+  note: string;
+}
+
+/** Everything of one day on one screen: stitches for every machine and shift, attendance, advances. */
 export function DailyEntry({ date: initial, onClose }: { date?: string; onClose: () => void }) {
   const [date, setDate] = useState(initial ?? today());
   const [dirty, setDirty] = useState(false);
@@ -158,6 +167,24 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
     ),
   );
   const [marks, setMarks] = useState<Record<string, AttendanceStatus | undefined>>(() => Object.fromEntries(dayMarks.map((a) => [a.employeeId, a.status])));
+  const [advs, setAdvs] = useState<AdvDraft[]>(() =>
+    db.advances
+      .filter((a) => a.date === date)
+      .map((a) => ({ key: a.id, saved: a, employeeId: a.employeeId, amount: a.amount, note: a.note ?? '' })),
+  );
+  const setAdv = (key: string, patch: Partial<AdvDraft>) => {
+    onDirty();
+    setAdvs((list) => list.map((a) => (a.key === key ? { ...a, ...patch } : a)));
+  };
+  const addAdv = () => {
+    onDirty();
+    setAdvs((list) => [...list, { key: uid(), employeeId: '', amount: '', note: '' }]);
+  };
+  const dropAdv = (key: string) => {
+    onDirty();
+    setAdvs((list) => list.filter((a) => a.key !== key));
+  };
+  const advStaff = db.employees.filter((e) => e.active || advs.some((a) => a.employeeId === e.id)).sort((a, b) => a.name.localeCompare(b.name)).map((e) => ({ value: e.id, label: e.name }));
 
   const setSlot = (key: string, patch: Partial<Slot>) => {
     onDirty();
@@ -168,6 +195,9 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
     setMarks((m) => ({ ...m, [id]: status }));
   };
   const total = slots.reduce((s, x) => s + (x.thousands === '' ? 0 : fromThousands(x.thousands)), 0);
+  const count = (st: AttendanceStatus[]) => staff.filter((e) => marks[e.id] && st.includes(marks[e.id]!)).length;
+  const unmarked = staff.filter((e) => !marks[e.id]).length;
+  const advTotal = advs.reduce((s, a) => s + (a.amount === '' ? 0 : a.amount), 0);
 
   const save = () => {
     const name = (s: Slot) => `${db.machines.find((m) => m.id === s.machineId)?.name} ${SHIFT_LABEL[s.shift]}`;
@@ -176,6 +206,12 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
       if (s.thousands < 0) return notify(`${name(s)}: stitches cannot be negative`, 'error');
       if (s.thousands >= MAX_THOUSANDS) return notify(`${name(s)}: type stitches in thousands — 445 means 445,000`, 'error');
       if (!s.employeeId) return notify(`${name(s)}: choose the operator (or “No operator”)`, 'error');
+    }
+    const advName = (a: AdvDraft) => db.employees.find((e) => e.id === a.employeeId)?.name ?? 'Advance';
+    const advKeep = advs.filter((a) => a.employeeId || a.amount !== '' || a.saved);
+    for (const a of advKeep) {
+      if (!a.employeeId) return notify('Advances: choose who got the money', 'error');
+      if (a.amount === '' || a.amount <= 0) return notify(`${advName(a)}: enter the advance amount (or remove the line)`, 'error');
     }
     for (const s of slots) {
       const id = stitchId(date, s.machineId, s.shift);
@@ -195,21 +231,39 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
         db.save('attendance', { id: existing?.id ?? attendanceId(date, e.id), date, employeeId: e.id, status, note: existing?.note });
       }
     }
-    notify(`Saved ${fmtDate(date)}`);
+    const month = date.slice(0, 7);
+    let paidMonth = false;
+    for (const a of db.advances.filter((x) => x.date === date && !advKeep.some((d) => d.saved?.id === x.id))) db.remove('advances', a.id);
+    for (const a of advKeep) {
+      const amount = a.amount as number;
+      const note = a.note.trim() || undefined;
+      if (a.saved && a.saved.employeeId === a.employeeId && a.saved.amount === amount && a.saved.note === note) continue;
+      db.save('advances', { id: a.saved?.id ?? uid(), employeeId: a.employeeId, date, amount, method: a.saved?.method ?? 'Cash', note });
+      if (db.payroll.some((p) => p.employeeId === a.employeeId && p.month === month && p.paid)) paidMonth = true;
+    }
+    if (paidMonth) notify(`Saved ${fmtDate(date)} — an advance went to someone already marked paid for this month; check Month pay`, 'error');
+    else notify(`Saved ${fmtDate(date)}`);
     onClose();
   };
 
   return (
-    <Modal title="Daily entry — production & attendance" onClose={onClose} width={900} footer={<FormButtons onSave={save} onCancel={onClose} />}>
+    <Modal title="Daily sheet" onClose={onClose} width={900} footer={<FormButtons onSave={save} onCancel={onClose} saveLabel="Save this day" />}>
       <div className="day-bar">
         <button type="button" className="icon-btn" aria-label="Previous day" onClick={() => onDate(addDays(date, -1))}><ChevronLeft size={18} /></button>
         <input className="input" type="date" value={date} onChange={(e) => onDate(e.target.value)} />
         <button type="button" className="icon-btn" aria-label="Next day" onClick={() => onDate(addDays(date, 1))}><ChevronRight size={18} /></button>
-        <span className="spacer" />
-        <span className="muted">Day total: <b>{num(total)}</b> stitches</span>
+        <strong className="day-name">{fmtDate(date)}</strong>
+      </div>
+      <div className="day-sum">
+        <span><b>{num(total)}</b> stitches</span>
+        <span><b>{count(['PRESENT', 'LATE'])}</b> present</span>
+        {count(['OFF']) > 0 && <span><b>{count(['OFF'])}</b> off (paid)</span>}
+        {count(['LEAVE']) > 0 && <span className="text-danger"><b>{count(['LEAVE'])}</b> absent</span>}
+        {unmarked > 0 && <span className="text-warn"><b>{unmarked}</b> not marked yet</span>}
+        {advTotal > 0 && <span><b>{num(advTotal)}</b> advances</span>}
       </div>
 
-      <h3 className="section-title">Stitch production</h3>
+      <h3 className="section-title step-title"><span className="step-no">1</span> Machines — stitches per shift</h3>
       <datalist id="stitch-designs">
         {designs.map((d) => (
           <option key={d} value={d} />
@@ -254,11 +308,12 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
       </div>
       <p className="hint-line">Type 445 for 445,000. Leave empty if not entered yet; type 0 if the machine did not run.</p>
 
-      <div className="toolbar" style={{ marginTop: 14, marginBottom: 8 }}>
-        <h3 className="section-title" style={{ margin: 0 }}>Attendance</h3>
+      <div className="toolbar step-bar">
+        <h3 className="section-title step-title"><span className="step-no">2</span> Who came today</h3>
         <span className="spacer" />
-        <button type="button" className="btn" onClick={() => staff.forEach((e) => !marks[e.id] && setMark(e.id, 'PRESENT'))}>Mark the rest Present</button>
+        {unmarked > 0 && <button type="button" className="btn" onClick={() => staff.forEach((e) => !marks[e.id] && setMark(e.id, 'PRESENT'))}>Mark the other {unmarked} Present</button>}
       </div>
+      <p className="hint-line" style={{ marginTop: -4, marginBottom: 8 }}>Off (paid) = holiday with pay · Absent = no pay for the day. Tap again to clear.</p>
       <div className="att-list">
         {staff.map((e) => (
           <div key={e.id} className="att-row">
@@ -270,8 +325,28 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
             </div>
           </div>
         ))}
-        {staff.length === 0 && <p className="muted">Add employees first.</p>}
+        {staff.length === 0 && <p className="muted">Add staff first (Staff list → Add person).</p>}
       </div>
+
+      <div className="toolbar step-bar">
+        <h3 className="section-title step-title"><span className="step-no">3</span> Advances given today <span className="muted small">(if any)</span></h3>
+        <span className="spacer" />
+        <button type="button" className="btn" onClick={addAdv}><Plus size={15} /> Add advance</button>
+      </div>
+      {advs.length === 0 ? (
+        <p className="hint-line" style={{ marginTop: -4 }}>None. Cash given to a worker today is taken from their pay this month.</p>
+      ) : (
+        <div className="adv-lines">
+          {advs.map((a) => (
+            <div key={a.key} className="adv-line">
+              <Select value={a.employeeId} onChange={(v) => setAdv(a.key, { employeeId: v })} placeholder="— who —" options={advStaff} />
+              <NumInput value={a.amount} onChange={(v) => setAdv(a.key, { amount: v })} placeholder="Rs" />
+              <input className="input" value={a.note} onChange={(e) => setAdv(a.key, { note: e.target.value })} placeholder="Note (optional)" />
+              <button type="button" className="icon-btn" aria-label="Remove this advance" onClick={() => dropAdv(a.key)}><X size={16} /></button>
+            </div>
+          ))}
+        </div>
+      )}
     </Modal>
   );
 }
