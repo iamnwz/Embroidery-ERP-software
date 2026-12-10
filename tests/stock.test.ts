@@ -11,6 +11,7 @@ import { statementData, statementHTML } from '../src/lib/statement';
 import { TABLES, fromRow, toRow } from '../src/store/dbSchema';
 import { flush, hydrate, startSync, stopSync } from '../src/store/cloud';
 import { ops } from './fakeSupabase';
+import { partnerAccount, partnerKhata } from '../src/store/exchange';
 import type { DB, Move, Order } from '../src/types';
 
 const s = () => useStore.getState();
@@ -46,6 +47,8 @@ function fixture(): DB {
     expenses: [],
     closings: [],
     archives: [],
+    partners: [],
+    exchange: [],
   };
 }
 const ORDER = (over: Partial<Order> = {}): Order => ({ id: 'o1', orderNo: 'ORD-1001', date: '2026-11-10', customerId: 'noor', design: 'D-101', garment: 'Shirt', qty: 300, rate: 180, deliveryDate: '2026-11-25', status: 'Pending', ...over });
@@ -557,4 +560,55 @@ test('Start new month payload uses database column names; factory reset keeps on
   const fp = factoryResetPayload();
   assert.equal(fp.items.length, 112);
   assert.equal(fp.items[0].category_id, 'seq');
+});
+
+/* ======================= Floor exchange (brother's floor) ======================= */
+
+test('Floor exchange: material sent / received changes stock only; cash settles the balance; nothing in profit or payables', () => {
+  s().save('moves', IN({ date: '2026-11-02' })); // 100 in stock, payable 5,500
+  s().save('partners', { id: 'bro', name: 'BROTHER (UPPER FLOOR)', openingBalance: 1000, active: true }); // they owed us 1,000
+  const before = { profit: monthProfit(s(), '2026-11'), payable: bal() };
+  s().save('exchange', { id: 'x1', partnerId: 'bro', date: '2026-11-05', kind: 'SENT', itemId: 'seq301', qty: 30, rate: 60 }); // +1,800
+  s().save('exchange', { id: 'x2', partnerId: 'bro', date: '2026-11-07', kind: 'RECEIVED', itemId: 'seq301', qty: 10, rate: 70 }); // −700
+  s().save('exchange', { id: 'x3', partnerId: 'bro', date: '2026-11-09', kind: 'GOT', amount: 1500, method: 'Cash' }); // −1,500
+  assert.equal(stock(), 100 - 30 + 10);
+  assert.equal(stockLines(s()).get('seq301')!.floor, -20);
+  assert.equal(stockAfter(s(), 'seq301', undefined, 'x1'), 110); // the edit form checks the stock without that line
+  const a = partnerAccount(s(), 'bro');
+  assert.deepEqual([a.opening, a.sent, a.received, a.paid, a.got, a.balance], [1000, 1800, 700, 0, 1500, 600]); // they still owe us 600
+  assert.deepEqual(partnerKhata(s(), 'bro').map((k) => k.balance), [2800, 2100, 600]);
+  assert.equal(partnerAccount(s(), 'bro', '2026-11-06').balance, 2800);
+  // kept apart: profit, expenses and the supplier payable do not move
+  assert.deepEqual(monthProfit(s(), '2026-11'), before.profit);
+  assert.equal(bal(), before.payable);
+  assert.equal(companyLedger(s(), 'arshad').length, 1);
+});
+
+test('Floor exchange survives Start New Month (stock and balance unchanged), is locked in closed months, and factory reset clears it', () => {
+  s().save('moves', IN({ id: 'a', date: '2026-10-05' }));
+  s().save('partners', { id: 'bro', name: 'BRO', openingBalance: 0, active: true });
+  s().save('exchange', { id: 'x1', partnerId: 'bro', date: '2026-10-08', kind: 'SENT', itemId: 'seq301', qty: 15, rate: 50 });
+  s().save('exchange', { id: 'x2', partnerId: 'bro', date: '2026-10-20', kind: 'PAID', amount: 200 });
+  const before = getDBFromStore();
+  const plan = planRollover(before, '2026-10');
+  assert.equal(plan.kept.exchange, 2);
+  assert.ok(plan.stock.every((m) => m.id === 'a')); // only the purchase is folded; floor lines stay
+  const after = applyRollover(before, plan);
+  assert.equal(after.items[0].openingQty, 100); // opening carries IN only; the floor line still counts on top
+  assert.equal(stockByItem(after).get('seq301'), 85);
+  assert.equal(partnerAccount(after, 'bro').balance, 750 + 200);
+  useStore.setState({ ...after });
+  s().save('exchange', { id: 'late', partnerId: 'bro', date: '2026-10-30', kind: 'RECEIVED', itemId: 'seq301', qty: 1, rate: 1 });
+  assert.equal(s().exchange.some((e) => e.id === 'late'), false);
+  const reset = applyFactoryReset(getDBFromStore());
+  assert.deepEqual([reset.partners.length, reset.exchange.length], [0, 0]);
+});
+
+test('Floor exchange tables map to the database columns', () => {
+  const def = TABLES.find((t) => t.key === 'exchange')!;
+  const row = toRow(def, { id: 'x', partnerId: 'bro', date: '2026-11-01', kind: 'SENT', itemId: 'seq301', qty: 2, rate: 5, note: 'n' });
+  assert.deepEqual(row, { id: 'x', partner_id: 'bro', date: '2026-11-01', kind: 'SENT', item_id: 'seq301', qty: 2, rate: 5, amount: null, method: null, note: 'n' });
+  assert.deepEqual(fromRow(def, { ...row, qty: '2', rate: '5' }), { id: 'x', partnerId: 'bro', date: '2026-11-01', kind: 'SENT', itemId: 'seq301', qty: 2, rate: 5, note: 'n' });
+  const pdef = TABLES.find((t) => t.key === 'partners')!;
+  assert.deepEqual(toRow(pdef, { id: 'bro', name: 'BRO', openingBalance: -300, active: true }), { id: 'bro', name: 'BRO', opening_balance: -300, opening_date: null, notes: null, active: true });
 });

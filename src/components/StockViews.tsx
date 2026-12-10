@@ -6,11 +6,12 @@ import { StatementModal } from './StatementModal';
 import { Badge, Modal, Sheet, type Col } from './ui';
 import { AdjustForm, CompanyForm, EntryForm, ItemForm, MoveForm, StockInForm, StockOutForm } from './forms';
 import { useStore } from '../store/store';
-import { byId, companyAccounts, companyLedger, isLow, itemLabel, itemTitle, moveAmount, moveDelta, rateLines, stockLines, valueRate } from '../store/selectors';
+import { byId, companyAccounts, companyLedger, exchangeDelta, isLow, itemLabel, itemTitle, moveAmount, moveDelta, rateLines, stockLines, valueRate } from '../store/selectors';
+import { ExchangeForm } from './exchangeForms';
 import { FIELD_LABELS } from '../config';
 import { fmtShort, money, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
-import type { Move } from '../types';
+import type { FloorEntry, Move } from '../types';
 
 export const KIND_LABEL: Record<Move['kind'], string> = { IN: 'IN', OUT: 'OUT', RETURN: 'RETURN', ADJ: 'ADJUST' };
 
@@ -65,6 +66,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
   const db = useStore();
   const [form, setForm] = useState<'in' | 'out' | 'adj' | 'edit' | null>(null);
   const [edit, setEdit] = useState<Move | null>(null);
+  const [fx, setFx] = useState<FloorEntry | null>(null);
   const cats = useMemo(() => byId(db.categories), [db.categories]);
   const companies = useMemo(() => byId(db.companies), [db.companies]);
   const machines = useMemo(() => byId(db.machines), [db.machines]);
@@ -76,24 +78,33 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
   const rateRows = rateLines({ rates: db.rates.filter((r) => r.itemId === item.id) }, today());
 
   let bal = item.openingQty || 0;
-  type R = { id: string; date: string; type: string; who: string; bill: string; inQ: number; outQ: number; bal: number; rate?: number; note?: string; move?: Move };
+  type R = { id: string; date: string; type: string; who: string; bill: string; inQ: number; outQ: number; bal: number; rate?: number; note?: string; move?: Move; fx?: FloorEntry };
   const rows: R[] = [{ id: 'open', date: '', type: 'OPENING', who: '', bill: '', inQ: item.openingQty || 0, outQ: 0, bal, rate: item.openingRate }];
-  for (const m of [...db.moves.filter((x) => x.itemId === item.id)].sort((a, b) => a.date.localeCompare(b.date))) {
-    const d = moveDelta(m);
+  const partners = byId(db.partners);
+  const lines = [
+    ...db.moves.filter((x) => x.itemId === item.id).map((m) => ({ date: m.date, m, e: undefined as FloorEntry | undefined })),
+    ...db.exchange.filter((x) => x.itemId === item.id).map((e) => ({ date: e.date, m: undefined as Move | undefined, e })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  for (const { m, e } of lines) {
+    const d = m ? moveDelta(m) : exchangeDelta(e!);
     bal = Math.round((bal + d) * 100) / 100;
-    rows.push({
-      id: m.id,
-      date: m.date,
-      type: KIND_LABEL[m.kind],
-      who: m.kind === 'OUT' ? `Machine ${machines.get(m.machineId ?? '')?.name ?? ''}` : m.companyId ? companies.get(m.companyId)?.name ?? '' : '',
-      bill: m.billNo ?? '',
-      inQ: d > 0 ? d : 0,
-      outQ: d < 0 ? -d : 0,
-      bal,
-      rate: m.rate,
-      note: m.note,
-      move: m,
-    });
+    rows.push(
+      m
+        ? {
+            id: m.id,
+            date: m.date,
+            type: KIND_LABEL[m.kind],
+            who: m.kind === 'OUT' ? `Machine ${machines.get(m.machineId ?? '')?.name ?? ''}` : m.companyId ? companies.get(m.companyId)?.name ?? '' : '',
+            bill: m.billNo ?? '',
+            inQ: d > 0 ? d : 0,
+            outQ: d < 0 ? -d : 0,
+            bal,
+            rate: m.rate,
+            note: m.note,
+            move: m,
+          }
+        : { id: e!.id, date: e!.date, type: e!.kind === 'SENT' ? 'FLOOR OUT' : 'FLOOR IN', who: partners.get(e!.partnerId)?.name ?? '', bill: '', inQ: d > 0 ? d : 0, outQ: d < 0 ? -d : 0, bal, rate: e!.rate, note: e!.note, fx: e },
+    );
   }
 
   return (
@@ -115,7 +126,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
       >
         <div className="calc" style={{ marginBottom: 12 }}>
           <div><span>In stock now</span><strong className={isLow(item, line.balance) ? 'text-danger' : 'text-green'}>{num(line.balance, 2)} {item.unit ?? ''}</strong></div>
-          <div><span>Opening + IN − OUT ± other</span><strong>{num(line.opening, 2)} + {num(line.in, 2)} − {num(line.out, 2)}{line.returned || line.adjust ? ` ${line.adjust - line.returned >= 0 ? '+' : '−'} ${num(Math.abs(line.adjust - line.returned), 2)}` : ''}</strong></div>
+          <div><span>Opening + IN − OUT ± other</span><strong>{num(line.opening, 2)} + {num(line.in, 2)} − {num(line.out, 2)}{line.returned || line.adjust || line.floor ? ` ${line.adjust - line.returned + line.floor >= 0 ? '+' : '−'} ${num(Math.abs(line.adjust - line.returned + line.floor), 2)}` : ''}</strong></div>
           <div><span>Latest rate ({vr.basis})</span><strong>{vr.rate ? money(vr.rate) : '—'}</strong></div>
           <div><span>Usual company</span><strong>{item.companyId ? companies.get(item.companyId)?.name : '—'}</strong></div>
           <div><span>Low stock at</span><strong>{item.minQty ? num(item.minQty) : '—'}</strong></div>
@@ -139,7 +150,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
             { label: 'Notes', cell: (r) => <span className="muted">{r.note}</span> },
           ]}
           rows={rows}
-          onRowClick={(r) => r.move && setEdit(r.move)}
+          onRowClick={(r) => (r.move ? setEdit(r.move) : r.fx ? setFx(r.fx) : undefined)}
         />
         {rateRows.length > 0 && (
           <div style={{ marginTop: 12 }}>
@@ -158,6 +169,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
       {form === 'adj' && <AdjustForm itemId={item.id} onClose={() => setForm(null)} />}
       {form === 'edit' && <ItemForm item={item} onClose={() => setForm(null)} />}
       {edit && <MoveForm move={edit} onClose={() => setEdit(null)} />}
+      {fx && <ExchangeForm entry={fx} partnerId={fx.partnerId} onClose={() => setFx(null)} />}
     </>
   );
 }

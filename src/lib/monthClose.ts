@@ -7,7 +7,8 @@
 //   item opening stock     = old opening + IN − OUT − RETURN of the cleared entries
 //   company opening balance = old opening + purchases − returns − payments ± adjustments cleared
 // Everything else (orders, production, customer payments, expenses, stitches, attendance, payroll,
-// stock adjustments) stays in the app as it is.
+// stock adjustments, the floor exchange khata) stays in the app as it is. Stock adjustments and floor
+// exchange lines are not folded: the balance is opening + every one of them, before and after a close.
 
 import type { Closing, ClosingSummary, CompanyEntry, DB, MonthArchive, Move } from '../types';
 import { byId, companyAccounts, costBook, customerAccounts, lastClosedMonth, round2, stockByItem, stockLines, valueRate } from '../store/selectors';
@@ -39,7 +40,7 @@ export interface RolloverPlan {
   archives: MonthArchive[];
   /** what is carried / kept (for the preview) */
   carried: { items: number; itemsWithStock: number; stockValue: number; payable: number; receivable: number; companies: number; customers: number };
-  kept: { adjustments: number; orders: number; openOrders: number; production: number; receipts: number; expenses: number; stitches: number; attendance: number; rates: number; employees: number; machines: number };
+  kept: { adjustments: number; exchange: number; orders: number; openOrders: number; production: number; receipts: number; expenses: number; stitches: number; attendance: number; rates: number; employees: number; machines: number };
 }
 
 /** Months that may be closed now (oldest first): after the last closed month and before the current month. */
@@ -177,6 +178,7 @@ export function planRollover(db: DB, month: string): RolloverPlan {
     },
     kept: {
       adjustments: db.moves.filter((m) => m.kind === 'ADJ' && m.date <= through).length,
+      exchange: (db.exchange ?? []).length,
       orders: db.orders.length,
       openOrders: db.orders.filter((o) => open.has(o.status)).length,
       production: db.production.length,
@@ -246,6 +248,8 @@ export function applyFactoryReset(db: DB): DB {
     expenses: [],
     closings: [],
     archives: [],
+    partners: [],
+    exchange: [],
   };
 }
 

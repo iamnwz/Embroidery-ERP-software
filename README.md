@@ -57,12 +57,24 @@ Open it from **Yearly Excel** in the menu, from the Dashboard, from Reports, or 
   4. Customers & orders: orders booked, production by order and machine, customer accounts, payments received
   5. Staff payroll & advances: the pay sheet, advances given, stitch production by machine
   6. Daily expenses: by category, and every expense
+  7. Floor exchange (only when used): balance on the 1st, material sent / received and cash settled that month, every entry with its running balance, and the balance on the last day. It is kept apart and is never part of profit.
 
 Totals use `SUM` formulas, and calculated columns are real formulas, so the file still adds up if a number is changed in Excel. Pages print landscape on A4.
 
 **Closed months stay complete.** "Start new month" clears that month's Stock IN / OUT and company payments from the working screens, so they fold into the opening stock and balances. Before clearing, it copies every one of those rows into `month_archives` in the same database step. The yearly file puts them back, so a closed month can be downloaded again in full at any time. Start new month also asks you to save the year's file first, as an extra copy.
 
 The code is in `src/lib/yearExport.ts` (the workbook), `src/lib/history.ts` (closed months put back together) and `src/lib/monthClose.ts` (Start new month). The Excel library loads only when a file is made.
+
+## Floor exchange (the brother's floor)
+
+**Companies → Floor exchange** is a separate khata for material lent to and borrowed from the other floor, and cash settled between the two.
+
+- **Send material / Receive material:** pick an inventory item and enter the quantity and a **rate typed for that entry**. Sending takes the quantity out of stock; receiving adds it. The rate only values the line; it does not change the rate list or purchase rates.
+- **Cash settle:** cash we paid them or cash they gave us.
+- **Net balance** at the top: "BROTHER owes us", "We owe BROTHER" or "All settled", with the totals sent, received, paid and got. Below it is the date-wise history with a running balance. Filter it by month or material / cash, or download it as Excel.
+- **Kept apart:** these lines are **not** in Monthly Profit, expenses, supplier payables or customer billing. They change stock only. In Inventory they appear under "Other"; in an item's record they show as FLOOR IN / FLOOR OUT; and stock reports have a "Floor ±" column.
+- **Start new month** leaves them as they are, like stock corrections, so stock and the balance never change. Entries in a closed month are locked. **Factory reset** clears them.
+- **Database:** tables `floor_partners` and `floor_exchange` (`supabase/migrations/20261211000010_floor_exchange.sql`). Code: `src/store/exchange.ts`, `src/components/ExchangeView.tsx`, `src/components/exchangeForms.tsx`.
 
 ## On a phone
 
@@ -107,6 +119,7 @@ The pay rules are unchanged:
 | Production | Date, Machine, Design, Operator, Produced, with totals by machine and by operator |
 | Inventory | Tabs for All, SEQ, ZARI, THREAD, FABRIC, PARTS and Low stock. Columns: Opening, IN, OUT, Balance, Rate, Amount. Click an item to see its full IN / OUT / BALANCE record. |
 | Purchases | One row per item bought, which goes into stock automatically. The Suppliers tab shows Amount, Paid and Remaining, plus each supplier's khata. |
+| Companies | **Suppliers**: each company's payable and ledger. **Floor exchange**: material sent to / received from the brother's floor, cash settled, and the net balance (outside profit). |
 | Customers | Total billed, Received and Balance, plus each customer's khata |
 | Staff & pay | **Production**: one machine at a time, dates 1–31, Day and Night side by side. **Attendance**: a month grid with tap-to-change P / X / Off / L boxes. **Month pay**: who gets how much, with a Paid tick per person and that month's advances below. **Staff list**: names, work, pay rates, and each person's month. |
 | Expenses | Date, Expense, Category, Amount, Notes |

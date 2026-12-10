@@ -14,7 +14,7 @@ export function monthsWithData(db: DB): string[] {
   const h = fullHistory(db);
   const set = new Set<string>();
   const add = (d?: string) => d && /^\d{4}-\d{2}/.test(d) && set.add(d.slice(0, 7));
-  for (const list of [h.moves, h.entries, h.orders, h.production, h.receipts, h.stitches, h.attendance, h.advances ?? [], h.expenses]) for (const x of list) add(x.date);
+  for (const list of [h.moves, h.entries, h.orders, h.production, h.receipts, h.stitches, h.attendance, h.advances ?? [], h.expenses, h.exchange ?? []]) for (const x of list) add(x.date);
   for (const p of h.payroll ?? []) add(p.month);
   for (const c of h.closings) add(c.id);
   return [...set].sort();

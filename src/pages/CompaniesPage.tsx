@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Plus, Wallet, Download } from 'lucide-react';
-import { PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
+import { Chips, PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
+import { ExchangeView } from '../components/ExchangeView';
 import { CompanyForm, EntryForm } from '../components/forms';
 import { CompanyLedger } from '../components/StockViews';
 import { useStore } from '../store/store';
@@ -15,7 +16,11 @@ export default function CompaniesPage() {
   const [q, setQ] = useState('');
   const [ledger, setLedger] = useState<string | null>(null);
   const [form, setForm] = useState<'new' | 'pay' | null>(null);
-  useLinkParams(['open'], (p) => setLedger(p.get('open')));
+  const [tab, setTab] = useState<'suppliers' | 'exchange'>('suppliers');
+  useLinkParams(['open', 'tab'], (p) => {
+    if (p.get('open')) setLedger(p.get('open'));
+    if (p.get('tab') === 'exchange') setTab('exchange');
+  });
   const acc = useMemo(() => companyAccounts(db), [db]);
   const a = (c: Company) => acc.get(c.id)!;
   const lastIn = (c: Company) => db.moves.filter((m) => m.kind === 'IN' && m.companyId === c.id).reduce((d, m) => (m.date > d ? m.date : d), '');
@@ -41,14 +46,23 @@ export default function CompaniesPage() {
       <PageHeader
         title="Companies"
         actions={
-          <>
-            <button className="btn" onClick={exportCSV}><Download size={16} /> Excel</button>
-            <button className="btn" onClick={() => setForm('new')}><Plus size={16} /> Add company</button>
-            <button className="btn btn-primary" onClick={() => setForm('pay')}><Wallet size={16} /> Record payment</button>
-          </>
+          tab === 'suppliers' ? (
+            <>
+              <button className="btn" onClick={exportCSV}><Download size={16} /> Excel</button>
+              <button className="btn" onClick={() => setForm('new')}><Plus size={16} /> Add company</button>
+              <button className="btn btn-primary" onClick={() => setForm('pay')}><Wallet size={16} /> Record payment</button>
+            </>
+          ) : undefined
         }
       />
-      <p className="page-intro">Each company has its own account. Purchases (Stock IN) are added automatically; payments reduce the balance. Click a company to open its ledger.</p>
+      <div className="toolbar">
+        <Chips options={[{ id: 'suppliers' as const, label: 'Suppliers' }, { id: 'exchange' as const, label: 'Floor exchange' }]} value={tab} onChange={setTab} />
+      </div>
+      {tab === 'exchange' ? (
+        <ExchangeView />
+      ) : (
+        <>
+      <p className="page-intro" style={{ marginTop: 0 }}>Each company has its own account. Purchases (Stock IN) are added automatically; payments reduce the balance. Click a company to open its ledger.</p>
       <div className="toolbar">
         <SearchBox value={q} onChange={setQ} placeholder="Search company…" />
         <span className="summary">
@@ -61,6 +75,8 @@ export default function CompaniesPage() {
         </span>
       </div>
       <Sheet cols={cols} rows={rows} onRowClick={(c) => setLedger(c.id)} empty="No companies yet — click “Add company”." />
+        </>
+      )}
       {ledger && <CompanyLedger companyId={ledger} onClose={() => setLedger(null)} />}
       {form === 'new' && <CompanyForm onClose={() => setForm(null)} />}
       {form === 'pay' && <EntryForm onClose={() => setForm(null)} />}

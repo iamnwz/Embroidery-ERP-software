@@ -15,6 +15,7 @@ import {
   byId, closingOf, companyAccounts, costBook, customerAccounts, itemTitle, monthProfit, moveAmount, orderBilled, round2, stockLines, valueRate,
 } from '../store/selectors';
 import { payrollMonth } from '../store/payroll';
+import { EXCHANGE_LABEL, balanceEffect, balanceWords, exchangeValue, isMaterial, partnerAccount } from '../store/exchange';
 import { fullHistory, summaryOnlyMonths } from './history';
 import { monthTab, type ExportChoice } from './yearMonths';
 
@@ -372,9 +373,9 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
         const a = open.get(i.id)!;
         const b = close.get(i.id)!;
         const rate = valueRate(movesToEnd, i).rate;
-        return { i, opening: a.balance, inQ: round2(b.in - a.in), outQ: round2(b.out - a.out), ret: round2(b.returned - a.returned), adj: round2(b.adjust - a.adjust), closing: b.balance, rate, low: !!i.minQty && b.balance <= i.minQty };
+        return { i, opening: a.balance, inQ: round2(b.in - a.in), outQ: round2(b.out - a.out), ret: round2(b.returned - a.returned), adj: round2(b.adjust - a.adjust), floor: round2(b.floor - a.floor), closing: b.balance, rate, low: !!i.minQty && b.balance <= i.minQty };
       })
-      .filter((x) => x.opening || x.inQ || x.outQ || x.ret || x.adj || x.closing);
+      .filter((x) => x.opening || x.inQ || x.outQ || x.ret || x.adj || x.floor || x.closing);
     const stockValue = round2(stockRows.reduce((s, x) => s + x.closing * x.rate, 0));
     const before = companyAccounts({ ...h, moves: h.moves.filter((m) => m.date < start), entries: h.entries.filter((e) => e.date < start) });
     const until = companyAccounts({ ...h, moves: h.moves.filter((m) => m.date < next), entries: h.entries.filter((e) => e.date < next) });
@@ -416,20 +417,20 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
         title: 'Stock statement',
         cols: [
           { header: 'Category' }, { header: 'Item' }, { header: 'Unit' },
-          { header: 'Opening', kind: 'qty' }, { header: 'IN', kind: 'qty' }, { header: 'OUT', kind: 'qty' }, { header: 'Returned', kind: 'qty' }, { header: 'Adjusted', kind: 'qty' },
+          { header: 'Opening', kind: 'qty' }, { header: 'IN', kind: 'qty' }, { header: 'OUT', kind: 'qty' }, { header: 'Returned', kind: 'qty' }, { header: 'Adjusted', kind: 'qty' }, { header: 'Floor ±', kind: 'qty' },
           { header: 'Closing', kind: 'qty' }, { header: 'Rate (Rs)', kind: 'money' }, { header: 'Value (Rs)', kind: 'money', total: true }, { header: 'Status' },
         ],
         rows: stockRows.map((x) => [
-          catName(x.i.id), title(x.i.id), x.i.unit ?? '', x.opening, x.inQ, x.outQ, x.ret, x.adj,
-          { f: (r) => `D${r}+E${r}-F${r}-G${r}+H${r}`, v: x.closing },
+          catName(x.i.id), title(x.i.id), x.i.unit ?? '', x.opening, x.inQ, x.outQ, x.ret, x.adj, x.floor,
+          { f: (r) => `D${r}+E${r}-F${r}-G${r}+H${r}+I${r}`, v: x.closing },
           x.rate,
-          { f: (r) => `I${r}*J${r}`, v: round2(x.closing * x.rate) },
+          { f: (r) => `J${r}*K${r}`, v: round2(x.closing * x.rate) },
           x.low ? 'LOW' : 'OK',
         ]),
         rowStyle: (k) => (stockRows[k].low ? { red: true } : undefined),
         empty: 'No stock and no movement this month',
       });
-      w.note('Opening (1st) + IN − OUT − Returned ± Adjusted = Closing (last day). Items with no stock and no movement are left out.');
+      w.note('Opening (1st) + IN − OUT − Returned ± Adjusted ± Floor exchange = Closing (last day). Items with no stock and no movement are left out.');
       w.gap();
 
       w.table({
@@ -635,6 +636,55 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
       rows: exM.map((e) => [e.date, e.description ?? '', e.category, e.amount, e.note ?? '']),
       empty: `No expenses in ${monthName}`,
     });
+    /* ===== 7. Floor exchange (kept apart from profit) ===== */
+    const fxPartners = (h.partners ?? []).filter((p) => p.active || (h.exchange ?? []).some((e) => e.partnerId === p.id));
+    if (fxPartners.length) {
+      w.section('7  Floor exchange — not part of profit');
+      const dayBefore = addDays(start, -1);
+      for (const fp of fxPartners) {
+        const a0 = partnerAccount(h, fp.id, dayBefore);
+        const a1 = partnerAccount(h, fp.id, end);
+        const words = (b: number) => `${balanceWords(b, fp)} ${b ? `Rs ${Math.abs(b).toLocaleString('en-US')}` : ''}`.trim();
+        w.kv(fp.name, [
+          () => ({ label: 'Balance on the 1st', value: a0.balance, note: words(a0.balance) }),
+          () => ({ label: 'Material sent this month', value: round2(a1.sent - a0.sent) }),
+          () => ({ label: 'Material received this month', value: round2(a1.received - a0.received) }),
+          () => ({ label: 'Cash we paid this month', value: round2(a1.paid - a0.paid) }),
+          () => ({ label: 'Cash we got this month', value: round2(a1.got - a0.got) }),
+          () => ({ label: 'Balance on the last day', value: a1.balance, strong: true, note: words(a1.balance) }),
+        ]);
+        w.gap();
+        let bal = a0.balance;
+        const lines = (h.exchange ?? [])
+          .map((e, k) => ({ e, k }))
+          .filter((x) => x.e.partnerId === fp.id && inMonth(x.e.date))
+          .sort((x, y) => x.e.date.localeCompare(y.e.date) || x.k - y.k)
+          .map(({ e }) => {
+            const eff = balanceEffect(e);
+            bal = round2(bal + eff);
+            return { e, eff, bal };
+          });
+        w.table({
+          title: `${fp.name} — every entry`,
+          cols: [{ header: 'Date', kind: 'date' }, { header: 'Entry' }, { header: 'Item / paid by' }, { header: 'Qty', kind: 'qty' }, { header: 'Rate (Rs)', kind: 'money' }, { header: 'We gave (Rs)', kind: 'money', total: true }, { header: 'We got (Rs)', kind: 'money', total: true }, { header: 'Balance (Rs)', kind: 'money' }, { header: 'Notes' }],
+          rows: lines.map(({ e, eff, bal: b }) => [
+            e.date,
+            EXCHANGE_LABEL[e.kind],
+            isMaterial(e.kind) ? (e.itemId ? itemName(e.itemId) : '') : (e.method ?? ''),
+            isMaterial(e.kind) ? e.qty ?? 0 : null,
+            isMaterial(e.kind) ? e.rate ?? 0 : null,
+            eff > 0 ? exchangeValue(e) : null,
+            eff < 0 ? exchangeValue(e) : null,
+            b,
+            e.note ?? '',
+          ]),
+          empty: `No floor exchange with ${fp.name} in ${monthName}`,
+        });
+        w.note('Balance: + the other floor owes us, − we owe them. Material lines changed stock (part 2, “Floor ±”); none of this is in profit, expenses, company payables or customer billing.');
+        w.gap();
+      }
+    }
+
     if (db.settings.isSample) {
       w.gap();
       w.note('NOTE: this file was made from SAMPLE data, not the factory’s real records.');
@@ -667,7 +717,7 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
       c.font = { name: FONT, size: 10, bold: true, color: { argb: GREEN }, underline: true };
     });
     w.gap();
-    w.note('Click a month to open its tab. Each month tab has, from top to bottom: 1 Monthly profit · 2 Stock & inventory · 3 Companies · 4 Customers & orders · 5 Staff payroll & advances · 6 Daily expenses.');
+    w.note('Click a month to open its tab. Each month tab has, from top to bottom: 1 Monthly profit · 2 Stock & inventory · 3 Companies · 4 Customers & orders · 5 Staff payroll & advances · 6 Daily expenses · 7 Floor exchange (when used; never part of profit).');
     w.note('Stock value, payable and receivable are the balances on the last day of each month.');
     w.finish(`${factory} — ${choice.label}`);
   }

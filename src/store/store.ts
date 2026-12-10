@@ -49,6 +49,8 @@ export const emptyDB = (): DB => ({
   expenses: [],
   closings: [],
   archives: [],
+  partners: [],
+  exchange: [],
 });
 
 const dataOnly = (s: Store): DB => {
@@ -65,7 +67,7 @@ export const useStore = create<Store>()((set) => ({
 
   save: (key, record) => {
     // a closed month is locked: its entries were folded into the opening figures (the closed-month archive keeps the detail)
-    if (key === 'moves' || key === 'entries') {
+    if (key === 'moves' || key === 'entries' || key === 'exchange') {
       const s = useStore.getState();
       const rec = record as { id: string; date: string };
       const lock = closedLock(s, rec.date, (s[key] as { id: string; date: string }[]).find((x) => x.id === rec.id)?.date);
@@ -102,6 +104,8 @@ export const useStore = create<Store>()((set) => ({
       expenses: [],
       closings: [],
       archives: [],
+      partners: [],
+      exchange: [],
       settings: { ...s.settings, isSample: false },
     })),
   importData: (db) => set(() => ({ ...emptyDB(), ...db, settings: { ...emptyDB().settings, ...db.settings } })),

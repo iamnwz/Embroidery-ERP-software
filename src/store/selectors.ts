@@ -2,7 +2,7 @@
 // stock balances, item history, machine usage and company ledgers are all worked out
 // from the same stock movements (+ company payments / adjustments).
 
-import type { Closing, AttendanceStatus, Category, CompanyEntry, Customer, DB, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
+import type { Closing, AttendanceStatus, Category, CompanyEntry, Customer, DB, FloorEntry, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
 import { fmtDate } from '../lib/format';
 import { salaryCost } from './payroll';
 
@@ -43,18 +43,24 @@ export const moveAmount = (m: Pick<Move, 'kind' | 'qty' | 'rate'>) => (m.kind ==
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Stock change of a floor exchange line: received adds, sent takes away, cash lines none */
+export const exchangeDelta = (e: Pick<FloorEntry, 'kind' | 'qty'>) => (e.kind === 'RECEIVED' ? e.qty ?? 0 : e.kind === 'SENT' ? -(e.qty ?? 0) : 0);
+
+type StockDB = Pick<DB, 'items' | 'moves'> & { exchange?: FloorEntry[] };
+
 export interface StockLine {
   opening: number;
   in: number;
   out: number; // issued to machines
   returned: number; // returned to companies
   adjust: number; // ± corrections
+  floor: number; // ± floor exchange (received − sent)
   balance: number;
 }
 
-/** Opening + IN − OUT − RETURN ± ADJ = Balance, per item (optionally only movements up to a date) */
-export function stockLines(db: Pick<DB, 'items' | 'moves'>, upTo?: string) {
-  const m = new Map<string, StockLine>(db.items.map((i) => [i.id, { opening: i.openingQty || 0, in: 0, out: 0, returned: 0, adjust: 0, balance: i.openingQty || 0 }]));
+/** Opening + IN − OUT − RETURN ± ADJ ± floor exchange = Balance, per item (optionally only movements up to a date) */
+export function stockLines(db: StockDB, upTo?: string) {
+  const m = new Map<string, StockLine>(db.items.map((i) => [i.id, { opening: i.openingQty || 0, in: 0, out: 0, returned: 0, adjust: 0, floor: 0, balance: i.openingQty || 0 }]));
   for (const mv of db.moves) {
     if (upTo && mv.date > upTo) continue;
     const l = m.get(mv.itemId);
@@ -65,11 +71,22 @@ export function stockLines(db: Pick<DB, 'items' | 'moves'>, upTo?: string) {
     else l.adjust += mv.qty;
     l.balance += moveDelta(mv);
   }
-  for (const l of m.values()) l.balance = round2(l.balance);
+  for (const e of db.exchange ?? []) {
+    if (!e.itemId || (upTo && e.date > upTo)) continue;
+    const l = m.get(e.itemId);
+    if (!l) continue;
+    const d = exchangeDelta(e);
+    l.floor += d;
+    l.balance += d;
+  }
+  for (const l of m.values()) {
+    l.balance = round2(l.balance);
+    l.floor = round2(l.floor);
+  }
   return m;
 }
 
-export function stockByItem(db: Pick<DB, 'items' | 'moves'>) {
+export function stockByItem(db: StockDB) {
   const m = new Map<string, number>();
   for (const [id, l] of stockLines(db)) m.set(id, l.balance);
   return m;
@@ -77,7 +94,7 @@ export function stockByItem(db: Pick<DB, 'items' | 'moves'>) {
 
 export const isLow = (item: Item, qty: number) => !!item.minQty && item.minQty > 0 && qty <= item.minQty;
 
-export function lowStock(db: Pick<DB, 'items' | 'moves'>) {
+export function lowStock(db: StockDB) {
   const st = stockByItem(db);
   return db.items
     .filter((i) => i.active)
@@ -90,7 +107,7 @@ export function lowStock(db: Pick<DB, 'items' | 'moves'>) {
  * Stock left for an item if `change` is applied (a new or edited movement) and/or `removeId` is taken away.
  * Used to stop stock going below zero.
  */
-export function stockAfter(db: Pick<DB, 'items' | 'moves'>, itemId: string, change?: Move, removeId?: string) {
+export function stockAfter(db: StockDB, itemId: string, change?: Move, removeId?: string) {
   const item = db.items.find((i) => i.id === itemId);
   let bal = item?.openingQty || 0;
   for (const mv of db.moves) {
@@ -98,6 +115,7 @@ export function stockAfter(db: Pick<DB, 'items' | 'moves'>, itemId: string, chan
     if (mv.id === removeId || (change && mv.id === change.id)) continue;
     bal += moveDelta(mv);
   }
+  for (const e of db.exchange ?? []) if (e.itemId === itemId && e.id !== removeId) bal += exchangeDelta(e);
   if (change && change.itemId === itemId) bal += moveDelta(change);
   return round2(bal);
 }

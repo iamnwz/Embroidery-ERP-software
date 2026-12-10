@@ -36,6 +36,8 @@ function base(): DB {
     expenses: [{ id: 'e1', date: '2026-11-03', category: 'Diesel', amount: 2500 }],
     closings: [],
     archives: [],
+    partners: [],
+    exchange: [],
   };
 }
 const IN = (o: Partial<Move>): Move => ({ id: 'x', date: '2026-10-05', kind: 'IN', itemId: 'seq301', qty: 100, companyId: 'arshad', billNo: 'B1', rate: 50, ...o });
@@ -144,4 +146,28 @@ test('year choices, tab names and months closed before archives existed', () => 
   assert.deepEqual([...summaryOnlyMonths(old)], ['2026-09']);
   assert.equal(monthsWithData(old)[0], '2026-09');
   assert.equal(monthProfit(fullHistory(old), '2026-09').lines[0].amount, 700);
+});
+
+test('yearly workbook: floor exchange is its own part (7), stock shows Floor ±, same after closing', async () => {
+  const db = withEntries();
+  db.partners = [{ id: 'bro', name: 'BROTHER UPPER', openingBalance: 500, active: true }];
+  db.exchange = [
+    { id: 'x1', partnerId: 'bro', date: '2026-10-09', kind: 'SENT', itemId: 'seq301', qty: 10, rate: 60, note: 'lent' },
+    { id: 'x2', partnerId: 'bro', date: '2026-11-03', kind: 'GOT', amount: 600, method: 'Cash' },
+  ];
+  const a = await cells(db);
+  const oct = a['Oct 26'].join('\n');
+  assert.ok(oct.includes('7  FLOOR EXCHANGE — NOT PART OF PROFIT'));
+  assert.ok(oct.includes('BROTHER UPPER — every entry'));
+  assert.ok(oct.includes('Floor ±'));
+  assert.ok(a['Nov 26'].join('\n').includes('Cash we got'));
+  // the profit lines are not changed by the exchange (only the month-end stock value is)
+  const plain = await cells(withEntries());
+  const profitRows = (x: Record<string, string[]>) => x['Oct 26'].slice(0, x['Oct 26'].findIndex((l) => l.includes('Month-end position')));
+  assert.deepEqual(profitRows(a), profitRows(plain));
+  // closing October and November does not change a single exchange cell
+  const once = applyRollover(db, planRollover(db, '2026-10'));
+  const closed = applyRollover(once, planRollover(once, '2026-11'));
+  const b = await cells(closed);
+  for (const name of Object.keys(a)) a[name].forEach((line, i) => line !== b[name][i] && assert.match(line + b[name][i], /Closed month|not closed yet/, `${name} row ${i + 1}`));
 });

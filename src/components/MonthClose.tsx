@@ -171,7 +171,7 @@ export function StartNewMonthModal({ onClose }: { onClose: () => void }) {
                 <Row label="Items, categories, machines, rate list" value={`${num(plan.carried.items)} items`} />
                 <Row label="Companies, customers, employees" value={`${num(plan.carried.companies)} · ${num(plan.carried.customers)} · ${num(plan.kept.employees)}`} />
                 <Row label="Open orders" value={num(plan.kept.openOrders)} sub="Pending, in production and completed-not-delivered" />
-                <Row label="Everything else" value={plural(plan.kept.orders + plan.kept.production + plan.kept.receipts + plan.kept.expenses + plan.kept.stitches + plan.kept.attendance + plan.kept.adjustments, 'record')} sub={`Orders ${num(plan.kept.orders)}, production ${num(plan.kept.production)}, customer payments ${num(plan.kept.receipts)}, expenses ${num(plan.kept.expenses)}, stitches ${num(plan.kept.stitches)}, attendance ${num(plan.kept.attendance)}, stock adjustments ${num(plan.kept.adjustments)} — stay in the app as they are`} />
+                <Row label="Everything else" value={plural(plan.kept.orders + plan.kept.production + plan.kept.receipts + plan.kept.expenses + plan.kept.stitches + plan.kept.attendance + plan.kept.adjustments + plan.kept.exchange, 'record')} sub={`Orders ${num(plan.kept.orders)}, production ${num(plan.kept.production)}, customer payments ${num(plan.kept.receipts)}, expenses ${num(plan.kept.expenses)}, stitches ${num(plan.kept.stitches)}, attendance ${num(plan.kept.attendance)}, stock adjustments ${num(plan.kept.adjustments)}, floor exchange ${num(plan.kept.exchange)} — stay in the app as they are`} />
               </Group>
             </div>
           </li>

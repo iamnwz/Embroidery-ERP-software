@@ -85,6 +85,14 @@ export const TABLES: TableDef[] = [
     cols: ['customer_id', 'order_id', 'date', 'kind', 'side', 'amount', 'method', 'reference', 'note'],
     nums: ['amount'],
   },
+  { key: 'partners', table: 'floor_partners', cols: ['name', 'opening_balance', 'opening_date', 'notes', 'active'], nums: ['opening_balance'], optional: true },
+  {
+    key: 'exchange',
+    table: 'floor_exchange',
+    cols: ['partner_id', 'date', 'kind', 'item_id', 'qty', 'rate', 'amount', 'method', 'note'],
+    nums: ['qty', 'rate', 'amount'],
+    optional: true,
+  },
   { key: 'closings', table: 'month_closings', cols: ['through_date', 'summary', 'closed_at'], optional: true },
   { key: 'archives', table: 'month_archives', cols: ['data'], optional: true },
 ];

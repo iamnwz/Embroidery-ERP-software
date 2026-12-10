@@ -4,7 +4,7 @@ import { Chips, PageHeader, Sheet } from '../components/ui';
 import { YearExportButton } from '../components/YearExport';
 import { ItemPicker } from '../components/ItemPicker';
 import { useStore } from '../store/store';
-import { byId, companyAccounts, itemLabel, itemTitle, moveAmount, moveDelta, round2, stockByItem, stockLines, valueRate } from '../store/selectors';
+import { byId, companyAccounts, exchangeDelta, itemLabel, itemTitle, moveAmount, moveDelta, round2, stockByItem, stockLines, valueRate } from '../store/selectors';
 import { addDays, addMonths, currentMonth, fmtDate, fmtMonth, fmtShort, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
 import { useLinkParams } from '../lib/useParams';
@@ -69,12 +69,12 @@ function build(id: ReportId, db: DB, month: string, itemId: string): Report {
       return {
         title: 'Monthly stock statement',
         period: 'month',
-        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, { label: 'Opening', kind: 'num' }, { label: 'IN', kind: 'num' }, { label: 'OUT', kind: 'num' }, { label: 'Returned', kind: 'num' }, { label: 'Adjusted', kind: 'num' }, { label: 'Closing', kind: 'num' }],
+        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, { label: 'Opening', kind: 'num' }, { label: 'IN', kind: 'num' }, { label: 'OUT', kind: 'num' }, { label: 'Returned', kind: 'num' }, { label: 'Adjusted', kind: 'num' }, { label: 'Floor ±', kind: 'num' }, { label: 'Closing', kind: 'num' }],
         rows: sortedItems.map((i) => {
           const a = start.get(i.id)!, b = close.get(i.id)!;
-          return [catName(i.id), title(i.id), i.unit ?? '', a.balance, round2(b.in - a.in), round2(b.out - a.out), round2(b.returned - a.returned), round2(b.adjust - a.adjust), b.balance];
+          return [catName(i.id), title(i.id), i.unit ?? '', a.balance, round2(b.in - a.in), round2(b.out - a.out), round2(b.returned - a.returned), round2(b.adjust - a.adjust), round2(b.floor - a.floor), b.balance];
         }),
-        note: 'Opening (1st of month) + IN − OUT − Returned ± Adjusted = Closing (end of month).',
+        note: 'Opening (1st of month) + IN − OUT − Returned ± Adjusted ± Floor exchange = Closing (end of month).',
       };
     }
     case 'category': {
@@ -114,10 +114,14 @@ function build(id: ReportId, db: DB, month: string, itemId: string): Report {
       if (!it) return { title: 'Item movement', period: 'item', cols: [{ label: 'Choose an item above' }], rows: [] };
       let bal = it.openingQty || 0;
       const rows: Cell[][] = [['', 'OPENING', '', '', it.openingQty || 0, null, bal, it.openingRate ?? null, '']];
-      for (const m of db.moves.filter((x) => x.itemId === itemId).sort((a, b) => a.date.localeCompare(b.date))) {
-        const d = moveDelta(m);
-        bal = round2(bal + d);
-        rows.push([m.date, m.kind, m.kind === 'OUT' ? machines.get(m.machineId ?? '')?.name ?? '' : companies.get(m.companyId ?? '')?.name ?? '', m.billNo ?? '', d > 0 ? d : null, d < 0 ? -d : null, bal, m.rate ?? null, m.note ?? '']);
+      const partners = byId(db.partners);
+      const lines = [
+        ...db.moves.filter((x) => x.itemId === itemId).map((m) => ({ date: m.date, d: moveDelta(m), type: m.kind as string, who: m.kind === 'OUT' ? machines.get(m.machineId ?? '')?.name ?? '' : companies.get(m.companyId ?? '')?.name ?? '', bill: m.billNo ?? '', rate: m.rate ?? null, note: m.note ?? '' })),
+        ...db.exchange.filter((x) => x.itemId === itemId).map((e) => ({ date: e.date, d: exchangeDelta(e), type: e.kind === 'SENT' ? 'FLOOR OUT' : 'FLOOR IN', who: partners.get(e.partnerId)?.name ?? '', bill: '', rate: e.rate ?? null, note: e.note ?? '' })),
+      ].sort((a, b) => a.date.localeCompare(b.date));
+      for (const m of lines) {
+        bal = round2(bal + m.d);
+        rows.push([m.date, m.type, m.who, m.bill, m.d > 0 ? m.d : null, m.d < 0 ? -m.d : null, bal, m.rate, m.note]);
       }
       return {
         title: `Item movement — ${itemLabel(it, cats)}`,

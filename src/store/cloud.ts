@@ -185,7 +185,7 @@ let unsubscribe: (() => void) | null = null;
 /** Put loaded data in the store without sending it back */
 export function hydrate(db: DB) {
   known.clear();
-  for (const def of TABLES) known.set(def.key, new Set((db[def.key] as { id: string }[]).map((r) => r.id)));
+  for (const def of TABLES) known.set(def.key, new Set(((db[def.key] ?? []) as { id: string }[]).map((r) => r.id)));
   applyingRemote = true;
   useStore.setState({ ...db });
   applyingRemote = false;

@@ -522,14 +522,14 @@ export function ItemForm({ item, categoryId, onClose }: { item?: Item; categoryI
       const v = str(k);
       if (fields.includes(k) && v) (rec as unknown as Record<string, string>)[k] = v;
     }
-    if (item && rec.openingQty !== item.openingQty && stockAfter({ items: [rec], moves: db.moves }, rec.id) < 0) return notify('With this opening stock the current balance would be below zero.', 'error');
+    if (item && rec.openingQty !== item.openingQty && stockAfter({ items: [rec], moves: db.moves, exchange: db.exchange }, rec.id) < 0) return notify('With this opening stock the current balance would be below zero.', 'error');
     db.save('items', rec);
     notify(item ? 'Item saved' : 'Item added');
     onClose();
   };
   const del = async () => {
     if (!item) return;
-    if (db.moves.some((m) => m.itemId === item.id)) return notify('This item has stock entries, so it cannot be deleted. Untick “In use” to hide it instead.', 'error');
+    if (db.moves.some((m) => m.itemId === item.id) || db.exchange.some((e) => e.itemId === item.id)) return notify('This item has stock or floor exchange entries, so it cannot be deleted. Untick “In use” to hide it instead.', 'error');
     if (await confirmAction('Delete this item (and its rate-list rows)?')) {
       db.deleteItem(item.id);
       onClose();
