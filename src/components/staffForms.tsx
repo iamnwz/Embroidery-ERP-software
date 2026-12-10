@@ -10,16 +10,16 @@ import { ATTENDANCE_LABEL, SHIFTS, SHIFT_LABEL, attendanceId, stitchId } from '.
 import { addDays, fmtDate, num, today, uid } from '../lib/format';
 import type { Advance, AttendanceStatus, Employee, PayType, Shift } from '../types';
 import { PAY_TYPE_LABEL, RATE_UNIT } from '../store/payroll';
+import { MARK, MarkLegend, keyMark, nextMark } from './attendance';
 
 /** Select value for a shift that ran without an operator */
-const NO_OP = '__none__';
+export const NO_OP = '__none__';
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'OFF', 'LEAVE'];
 
 /** Stitches are typed in thousands, like the production sheet: 445 → 445,000 */
 export const fromThousands = (v: number) => Math.round(v * 1000);
 export const toThousands = (v: number) => v / 1000;
-const MAX_THOUSANDS = 5000; // 5 million in one shift can only be a typing mistake
+export const MAX_THOUSANDS = 5000; // 5 million in one shift can only be a typing mistake
 
 /* ======================= Employee ======================= */
 export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClose: () => void }) {
@@ -247,7 +247,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
   };
 
   return (
-    <Modal title="Daily sheet" onClose={onClose} width={900} footer={<FormButtons onSave={save} onCancel={onClose} saveLabel="Save this day" />}>
+    <Modal title="One day — all machines" onClose={onClose} width={900} footer={<FormButtons onSave={save} onCancel={onClose} saveLabel="Save this day" />}>
       <div className="day-bar">
         <button type="button" className="icon-btn" aria-label="Previous day" onClick={() => onDate(addDays(date, -1))}><ChevronLeft size={18} /></button>
         <input className="input" type="date" value={date} onChange={(e) => onDate(e.target.value)} />
@@ -313,18 +313,29 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
         <span className="spacer" />
         {unmarked > 0 && <button type="button" className="btn" onClick={() => staff.forEach((e) => !marks[e.id] && setMark(e.id, 'PRESENT'))}>Mark the other {unmarked} Present</button>}
       </div>
-      <p className="hint-line" style={{ marginTop: -4, marginBottom: 8 }}>Off (paid) = holiday with pay · Absent = no pay for the day. Tap again to clear.</p>
-      <div className="att-list">
-        {staff.map((e) => (
-          <div key={e.id} className="att-row">
-            <span className="strong">{e.name}</span>
-            <div className="att-btns">
-              {STATUSES.map((st) => (
-                <button type="button" key={st} className={marks[e.id] === st ? `on ${st.toLowerCase()}` : ''} onClick={() => setMark(e.id, marks[e.id] === st ? undefined : st)}>{ATTENDANCE_LABEL[st]}</button>
-              ))}
-            </div>
-          </div>
-        ))}
+      <MarkLegend />
+      <div className="att-chips">
+        {staff.map((e) => {
+          const st = marks[e.id];
+          return (
+            <button
+              type="button"
+              key={e.id}
+              className="att-chip"
+              aria-label={`${e.name}: ${st ? ATTENDANCE_LABEL[st] : 'not marked'}`}
+              onClick={() => setMark(e.id, nextMark(st))}
+              onKeyDown={(ev) => {
+                const m = keyMark(ev.key);
+                if (m === undefined) return;
+                ev.preventDefault();
+                setMark(e.id, m ?? undefined);
+              }}
+            >
+              <span className="nm">{e.name}</span>
+              <span className={`att-cell ${st ? st.toLowerCase() : ''}`}>{st ? MARK[st] : ''}</span>
+            </button>
+          );
+        })}
         {staff.length === 0 && <p className="muted">Add staff first (Staff list → Add person).</p>}
       </div>
 

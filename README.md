@@ -77,11 +77,14 @@ On a computer the layout is unchanged.
 
 ## Staff & pay
 
-The Staff page is built for someone coming straight from the Excel sheet. It has three steps instead of many tabs:
+The Staff page is laid out like the factory's Excel sheet. It has four tabs:
 
-1. **Daily sheet**: every day, press **Fill today's sheet**. It has three numbered parts: (1) machines, with stitches per shift typed in thousands, (2) who came today (Present, Late, Off (paid) or Absent, with one button that marks the rest Present), and (3) advances given today. The day list shows which days are done, which are partly done, and which are not filled.
-2. **Month pay**: at month end, one table per pay type (operators, helpers & cropping, fixed salary). It shows work, rate, bonus, pay, advances, anything owed from before, and **To pay**. Tick **Paid** when the money is handed over. Click a name to see how the pay was worked out or to change this month's rate or bonus. **Show every column** brings back the full salary-sheet columns.
-3. **Staff list**: add people and set how they are paid. Click a name to see their month, edit details, give an advance or open their month pay.
+1. **Production**: pick a machine (1ST, 2ND …). Dates 1 to 30/31 run down the page, with Day and Night side by side (operator + stitches in thousands). Type `445` and press Enter to go to the next date. Each cell saves by itself, and clearing a cell deletes that entry. Empty rows suggest the operator from the day before, shown in grey. Below the sheet, each operator's card shows what they have earned so far and what is still to pay, which helps when someone asks for an advance mid-month. **All machines** shows the whole month for every machine and shift.
+2. **Attendance**: people down the side, dates across. Tap a box to change it: P → X (absent) → Off (paid) → L (late) → empty. The keys P, X, O and L also work. Tap a date at the top to mark everyone not yet marked as Present.
+3. **Month pay**: one table per pay type (operators, helpers & cropping, fixed salary). It shows work, rate, bonus, pay, advances, anything owed from before, and **To pay**. Tick **Paid** when the money is handed over. Click a name to see how the pay was worked out or to change this month's rate or bonus. **Show every column** brings back the full salary-sheet columns. The month's advances are listed below.
+4. **Staff list**: add people and set how they are paid. Click a name to see their month, edit details, give an advance or open their month pay.
+
+**Enter one day** (top right) puts every machine, attendance and any advances given that day on one screen.
 
 The pay rules are unchanged:
 
@@ -105,7 +108,7 @@ The pay rules are unchanged:
 | Inventory | Tabs for All, SEQ, ZARI, THREAD, FABRIC, PARTS and Low stock. Columns: Opening, IN, OUT, Balance, Rate, Amount. Click an item to see its full IN / OUT / BALANCE record. |
 | Purchases | One row per item bought, which goes into stock automatically. The Suppliers tab shows Amount, Paid and Remaining, plus each supplier's khata. |
 | Customers | Total billed, Received and Balance, plus each customer's khata |
-| Staff & pay | Three steps. **Daily sheet**: one row per day showing which days are filled. Click a day to enter stitches per machine and shift, attendance, and any advances given, all on one sheet. **Month pay**: who gets how much, with a Paid tick per person, and that month's advances below. **Staff list**: names, work, pay rates, and each person's month. The Excel-style month grids are behind “Full month grid” on the Daily sheet. |
+| Staff & pay | **Production**: one machine at a time, dates 1–31, Day and Night side by side. **Attendance**: a month grid with tap-to-change P / X / Off / L boxes. **Month pay**: who gets how much, with a Paid tick per person and that month's advances below. **Staff list**: names, work, pay rates, and each person's month. |
 | Expenses | Date, Expense, Category, Amount, Notes |
 | Reports | Monthly hisab, daily sales, expenses, customer and supplier balances, current stock, low stock, stock movement, day-by-day production, salaries, orders and purchases. Each one can be printed or saved as a single CSV. |
 | Settings & backup | Factory name, backup and restore, reset the sample data, clear all data |

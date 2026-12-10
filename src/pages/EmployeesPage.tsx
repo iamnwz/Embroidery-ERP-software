@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
-import { CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, Download, HandCoins, Pencil, UserPlus, Users, Wallet } from 'lucide-react';
+import { CalendarCheck, ChevronLeft, ChevronRight, ClipboardCheck, Download, HandCoins, Pencil, Factory, UserPlus, Users, Wallet } from 'lucide-react';
 import { Modal, PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
 import { DailyEntry, EmployeeForm } from '../components/staffForms';
-import { DaysView, MonthGrid, dayName } from '../components/staffDays';
+import { AllMachinesGrid } from '../components/staffDays';
+import { ProductionView } from '../components/machineSheet';
+import { AttendanceView } from '../components/attendance';
+import { dayName } from '../lib/days';
 import { useStore } from '../store/store';
 import { ATTENDANCE_LABEL, SHIFT_LABEL, byId, employeeMonth } from '../store/selectors';
 import { addMonths, currentMonth, fmtMonth, fmtShort, matches, money, num, today } from '../lib/format';
@@ -12,23 +15,23 @@ import type { Advance, AttendanceStatus, Employee } from '../types';
 import { AdvanceForm, AdvancesView, PayrollForm, PayrollView, payrollCSV } from '../components/payroll';
 import { payFor, rateText } from '../store/payroll';
 
-/** Three plain steps instead of many tabs: fill each day, pay at month end, keep the staff list. */
-type View = 'days' | 'pay' | 'people';
-const VIEWS: { id: View; label: string; hint: string; icon: typeof CalendarDays }[] = [
-  { id: 'days', label: 'Daily sheet', hint: 'Every day: stitches, attendance, advances', icon: CalendarDays },
-  { id: 'pay', label: 'Month pay', hint: 'Month end: who gets how much', icon: Wallet },
+/** Laid out like the factory's Excel sheet: production per machine (dates 1–31), attendance, pay, staff. */
+type View = 'production' | 'attendance' | 'pay' | 'people';
+const VIEWS: { id: View; label: string; hint: string; icon: typeof Factory }[] = [
+  { id: 'production', label: 'Production', hint: 'Stitches per machine, dates 1–31', icon: Factory },
+  { id: 'attendance', label: 'Attendance', hint: 'P / X / Off for the month', icon: ClipboardCheck },
+  { id: 'pay', label: 'Month pay', hint: 'Who gets how much', icon: Wallet },
   { id: 'people', label: 'Staff list', hint: 'Names, work and pay rates', icon: Users },
 ];
 /** Old links (?tab=payroll from Monthly Profit, etc.) still land in the right place */
-const FROM_TAB: Record<string, View> = { days: 'days', production: 'days', attendance: 'days', pay: 'pay', payroll: 'pay', advances: 'pay', people: 'people' };
+const FROM_TAB: Record<string, View> = { days: 'production', production: 'production', attendance: 'attendance', pay: 'pay', payroll: 'pay', advances: 'pay', people: 'people' };
 
 export default function EmployeesPage() {
   const db = useStore();
-  const [view, setView] = useState<View>('days');
+  const [view, setView] = useState<View>('production');
   const [month, setMonth] = useState(currentMonth());
   const [q, setQ] = useState('');
   const [day, setDay] = useState<string | null>(null);
-  const [grid, setGrid] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [form, setForm] = useState<Employee | 'new' | null>(null);
   const [pay, setPay] = useState<string | null>(null);
@@ -50,8 +53,8 @@ export default function EmployeesPage() {
       <PageHeader
         title="Staff"
         actions={
-          <button className="btn btn-primary" onClick={() => setDay(today())}>
-            <CalendarCheck size={16} /> Fill today’s sheet
+          <button className="btn" onClick={() => setDay(today())} title="All machines and attendance of one day on one screen">
+            <CalendarCheck size={16} /> Enter one day
           </button>
         }
       />
@@ -75,7 +78,7 @@ export default function EmployeesPage() {
           <button className="icon-btn" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month"><ChevronRight size={18} /></button>
         </div>
         {!thisMonth && <button className="btn btn-ghost" onClick={() => setMonth(currentMonth())}>Back to this month</button>}
-        {view !== 'days' && <SearchBox value={q} onChange={setQ} placeholder="Search name…" />}
+        {(view === 'pay' || view === 'people') && <SearchBox value={q} onChange={setQ} placeholder="Search name…" />}
         <span className="spacer" />
         {view === 'pay' && <button className="btn" onClick={() => openAdvance('new')}><HandCoins size={16} /> Give advance</button>}
         {view === 'people' && <button className="btn" onClick={() => setForm('new')}><UserPlus size={16} /> Add person</button>}
@@ -83,7 +86,8 @@ export default function EmployeesPage() {
         {view === 'people' && <PeopleCSV month={month} />}
       </div>
 
-      {view === 'days' && <DaysView month={month} onDay={setDay} onGrid={() => setGrid(true)} />}
+      {view === 'production' && <ProductionView month={month} onPay={setPay} onAll={<AllMachinesGrid month={month} onDay={setDay} />} />}
+      {view === 'attendance' && <AttendanceView month={month} />}
 
       {view === 'pay' && (
         <>
@@ -101,7 +105,6 @@ export default function EmployeesPage() {
 
       {/* later dialogs open on top of earlier ones */}
       {open && <PersonMonth employeeId={open} month={month} onClose={() => setOpen(null)} onDay={setDay} onEdit={setForm} onAdvance={(id) => openAdvance('new', id)} onPay={(id) => { setOpen(null); setPay(id); }} />}
-      {grid && <MonthGrid month={month} onDay={setDay} onClose={() => setGrid(false)} />}
       {pay && <PayrollForm key={pay + month} employeeId={pay} month={month} onClose={() => setPay(null)} onAdvance={openAdvance} />}
       {adv && <AdvanceForm advance={adv.advance} employeeId={adv.employeeId} onClose={() => setAdv(null)} />}
       {day && <DailyEntry date={day} onClose={() => setDay(null)} />}
