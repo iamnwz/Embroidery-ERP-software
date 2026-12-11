@@ -968,8 +968,19 @@ tr.row-todo td { color: var(--muted); }
   .att-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* ===================== Floor exchange (Companies → Floor exchange) ===================== */
+/* ===================== Exchange (Companies → Exchange) ===================== */
 .fx-actions { margin-bottom: 6px; }
+.fx-partners-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 8px; }
+.fx-partners-head .field-label { margin: 0; }
+.fx-partners { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.fx-pcard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 170px; max-width: 260px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; text-align: left; font: inherit; color: var(--text); transition: border-color 0.15s, box-shadow 0.15s; }
+.fx-pcard:hover { border-color: #9fb8a9; }
+.fx-pcard.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(31, 107, 69, 0.18); background: #f4faf6; }
+.fx-pcard.off { opacity: 0.6; }
+.fx-pname { font-weight: 650; font-size: 14px; line-height: 1.25; }
+.fx-pbal { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fx-padd { flex-direction: row; align-items: center; justify-content: center; gap: 6px; min-width: 140px; border-style: dashed; color: var(--accent); font-weight: 600; }
+.fx-pchips .chip.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(20, 30, 25, 0.08), 0 0 0 1px rgba(20, 30, 25, 0.06); }
 .fx-name { font-size: 15px; }
 .fx-empty { border: 1px dashed var(--border); border-radius: 12px; padding: 22px 24px; max-width: 620px; background: var(--surface); }
 .fx-empty h3 { margin: 0 0 6px; font-size: 17px; }
@@ -996,6 +1007,9 @@ tr.row-todo td { color: var(--muted); }
 .fx-kinds button:first-child { border-radius: 5px 0 0 5px; }
 .fx-kinds button:last-child { border-radius: 0 5px 5px 0; }
 @media (max-width: 720px) {
+  .fx-partners { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .fx-pcard { min-width: 0; max-width: none; padding: 9px 11px; }
+  .fx-pname { overflow-wrap: anywhere; }
   .fx-hero { padding: 14px; gap: 12px; }
   .fx-net strong { font-size: 24px; }
   .fx-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; width: 100%; }

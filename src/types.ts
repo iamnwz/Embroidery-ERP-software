@@ -286,10 +286,10 @@ export interface Settings {
   isSample: boolean;
 }
 
-/* ======================= Floor exchange (the brother's floor) ======================= */
+/* ======================= Exchange (two-way material lending with partners) ======================= */
 
-/** The other floor / partner we lend material to and borrow material from. */
-export interface FloorPartner {
+/** A partner (another floor, a relative's unit, a friendly company) we lend material to and borrow from. */
+export interface ExchangePartner {
   id: ID;
   name: string;
   openingBalance: number; // + they owed us, − we owed them, when the account was started
@@ -299,7 +299,7 @@ export interface FloorPartner {
 }
 
 /**
- * One line of the floor exchange khata. Material lines move stock; no line touches profit,
+ * One line of the exchange khata. Material lines move stock; no line touches profit,
  * expenses, company payables or customer billing.
  *   SENT      material sent to them      (−qty stock, they owe us qty × rate)
  *   RECEIVED  material received from them (+qty stock, we owe them qty × rate)
@@ -308,7 +308,7 @@ export interface FloorPartner {
  */
 export type ExchangeKind = 'SENT' | 'RECEIVED' | 'PAID' | 'GOT';
 
-export interface FloorEntry {
+export interface ExchangeEntry {
   id: ID;
   partnerId: ID;
   date: string;
@@ -342,6 +342,6 @@ export interface DB {
   expenses: Expense[];
   closings: Closing[];
   archives: MonthArchive[];
-  partners: FloorPartner[];
-  exchange: FloorEntry[];
+  partners: ExchangePartner[];
+  exchange: ExchangeEntry[];
 }

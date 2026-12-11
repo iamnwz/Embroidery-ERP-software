@@ -7,7 +7,7 @@ import { byId, itemLabel } from '../store/selectors';
 import { EXCHANGE_SHORT, balanceWords, isMaterial, partnerAccount, partnerKhata } from '../store/exchange';
 import { fmtShort, money, num } from '../lib/format';
 import { downloadCSV } from '../lib/files';
-import type { ExchangeKind, FloorEntry } from '../types';
+import type { ExchangeKind, ExchangeEntry } from '../types';
 
 type Show = 'all' | 'material' | 'cash';
 interface Row {
@@ -23,19 +23,24 @@ interface Row {
   got: number; // − : material received / cash got
   balance: number;
   note?: string;
-  entry?: FloorEntry;
+  entry?: ExchangeEntry;
 }
 
-/** Material lent to / borrowed from the brother's floor, and cash settled — its own khata, outside profit.
- *  Shown as the "Floor exchange" tab of the Companies page. */
+/** Material lent to / borrowed from partners (another floor, a relative's unit, a friendly company),
+ *  and cash settled — one khata per partner, outside profit. Shown as the "Exchange" tab of Companies. */
 export function ExchangeView() {
   const db = useStore();
-  const partners = db.partners.filter((p) => p.active || db.exchange.some((e) => e.partnerId === p.id));
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = db.partners.filter((p) => !p.active).length;
+  const partners = db.partners.filter((p) => p.active || showHidden);
   const [pick, setPick] = useState<string>('');
+  const balances = useMemo(() => new Map(db.partners.map((p) => [p.id, partnerAccount(db, p.id).balance])), [db]);
+  const owedToUs = [...balances.values()].reduce((s, b) => s + Math.max(0, b), 0);
+  const weOwe = [...balances.values()].reduce((s, b) => s - Math.min(0, b), 0);
   const partner = partners.find((p) => p.id === pick) ?? partners[0];
   const [period, setPeriod] = useState<Period>('all');
   const [show, setShow] = useState<Show>('all');
-  const [form, setForm] = useState<{ entry?: FloorEntry; kind?: ExchangeKind } | null>(null);
+  const [form, setForm] = useState<{ entry?: ExchangeEntry; kind?: ExchangeKind } | null>(null);
   const [pform, setPform] = useState<'new' | 'edit' | null>(null);
 
   const cats = useMemo(() => byId(db.categories), [db.categories]);
@@ -64,7 +69,7 @@ export function ExchangeView() {
         entry: e,
       };
     };
-    const fits = (e: FloorEntry) => inPeriod(e.date, period) && (show === 'all' || (show === 'material') === isMaterial(e.kind));
+    const fits = (e: ExchangeEntry) => inPeriod(e.date, period) && (show === 'all' || (show === 'material') === isMaterial(e.kind));
     const visible = khata.filter((k) => fits(k.entry));
     // balance before the first line shown (opening, or brought forward when filtered by period)
     const firstShown = visible[0] ? khata.indexOf(visible[0]) : khata.length;
@@ -96,7 +101,7 @@ export function ExchangeView() {
   const exportCSV = () =>
     partner &&
     downloadCSV(
-      `floor-exchange-${partner.name.replace(/\W+/g, '-').toLowerCase()}.csv`,
+      `exchange-${partner.name.replace(/\W+/g, '-').toLowerCase()}.csv`,
       ['Date', 'Entry', 'Item / paid by', 'Qty', 'Unit', 'Rate', 'We gave (Rs)', 'We got (Rs)', 'Balance (+ they owe us, − we owe them)', 'Notes'],
       rows.map((r) => [r.date, r.label, r.item, r.qty ?? '', r.unit ?? '', r.rate ?? '', r.gave || '', r.got || '', r.balance, r.note ?? '']),
     );
@@ -110,24 +115,48 @@ export function ExchangeView() {
         <button className="btn" onClick={() => add('RECEIVED')}><ArrowDownToLine size={16} /> Receive material</button>
         <button className="btn" onClick={() => add('PAID')}><Banknote size={16} /> Cash settle</button>
       </div>
-      <p className="pf-note" style={{ margin: '0 0 14px' }}>Material lent to and borrowed from the other floor, and cash settled between you. It changes stock only — it is not in Monthly Profit, expenses, company payables or customer billing.</p>
+      <p className="pf-note" style={{ margin: '0 0 14px' }}>Material lent to and borrowed from partners — another floor, a relative’s unit or a friendly company — and cash settled with them. It changes stock only — it is not in Monthly Profit, expenses, company payables or customer billing.</p>
 
       {!partner ? (
         <div className="fx-empty">
           <h3>Who do you exchange material with?</h3>
-          <p className="muted">Add the other floor once (for example BROTHER (UPPER FLOOR)), with anything already owed either way. Then log material sent, received and cash settled here.</p>
-          <button className="btn btn-primary" onClick={() => setPform('new')}><Plus size={16} /> Set up the other floor</button>
+          <p className="muted">Add each partner once — for example UPPER FLOOR or RAZA EMBROIDERY — with anything already owed either way. Then log material sent, received and cash settled with them here.</p>
+          <button className="btn btn-primary" onClick={() => setPform('new')}><Plus size={16} /> Add partner</button>
         </div>
       ) : (
         <>
-          <div className="toolbar">
-            {partners.length > 1 ? (
-              <Chips options={partners.map((p) => ({ id: p.id, label: p.name }))} value={partner.id} onChange={setPick} />
-            ) : (
-              <strong className="fx-name">{partner.name}</strong>
+          <div className="fx-partners-head">
+            <span className="field-label">Partners</span>
+            {partners.length > 1 && (
+              <span className="muted small">
+                They owe us <b className="text-green">{money(owedToUs)}</b> · We owe <b className="text-danger">{money(weOwe)}</b>
+              </span>
             )}
-            <button className="btn btn-ghost" onClick={() => setPform('edit')}><Pencil size={14} /> Edit</button>
-            <button className="btn btn-ghost" onClick={() => setPform('new')}><Plus size={14} /> Another partner</button>
+            <span className="spacer" />
+            {hiddenCount > 0 && (
+              <label className="check small">
+                <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show not in use ({hiddenCount})
+              </label>
+            )}
+          </div>
+          <div className="fx-partners" role="tablist" aria-label="Exchange partners">
+            {partners.map((p) => {
+              const b = balances.get(p.id) ?? 0;
+              return (
+                <button key={p.id} type="button" role="tab" aria-selected={p.id === partner.id} className={`fx-pcard ${p.id === partner.id ? 'on' : ''} ${p.active ? '' : 'off'}`} onClick={() => setPick(p.id)}>
+                  <span className="fx-pname">{p.name}</span>
+                  <span className={`fx-pbal ${b > 0 ? 'text-green' : b < 0 ? 'text-danger' : 'muted'}`}>{b > 0 ? `Owes us ${money(b)}` : b < 0 ? `We owe ${money(-b)}` : 'Settled'}</span>
+                </button>
+              );
+            })}
+            <button type="button" className="fx-pcard fx-padd" onClick={() => setPform('new')}>
+              <Plus size={16} /> Add partner
+            </button>
+          </div>
+          <div className="toolbar" style={{ marginBottom: 10 }}>
+            <strong className="fx-name">{partner.name}</strong>
+            {!partner.active && <span className="muted small">(not in use)</span>}
+            <button className="btn btn-ghost" onClick={() => setPform('edit')}><Pencil size={14} /> Edit partner</button>
           </div>
 
           {acc && (
@@ -154,11 +183,11 @@ export function ExchangeView() {
             <button className="btn btn-ghost" onClick={exportCSV}><Download size={16} /> Excel</button>
           </div>
           <Sheet cols={cols} rows={rows} onRowClick={(r) => r.entry && setForm({ entry: r.entry })} numbered={false} rowClass={(r) => (r.kind ? `fx-row-${r.kind.toLowerCase()}` : 'row-done')} empty="Nothing yet — use Send material, Receive material or Cash settle." />
-          <p className="pf-note">Balance: <b className="text-green">they owe</b> = the other floor owes us · <b className="text-danger">we owe</b> = we owe them. Click a line to correct it. The rate is typed on each entry and does not change the purchase rates of your stock.</p>
+          <p className="pf-note">Balance: <b className="text-green">they owe</b> = {partner.name} owes us · <b className="text-danger">we owe</b> = we owe them. Click a line to correct it. The rate is typed on each entry and does not change the purchase rates of your stock.</p>
         </>
       )}
 
-      {form && partner && <ExchangeForm entry={form.entry} kind={form.kind} partnerId={partner.id} onClose={() => setForm(null)} />}
+      {form && partner && <ExchangeForm entry={form.entry} kind={form.kind} partnerId={partner.id} onClose={() => setForm(null)} onPartner={setPick} />}
       {pform && <PartnerForm partner={pform === 'edit' ? partner : undefined} onClose={() => setPform(null)} onSaved={setPick} />}
     </>
   );

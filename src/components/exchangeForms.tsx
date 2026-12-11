@@ -1,5 +1,5 @@
-// Forms of the floor exchange: one line of the khata (material sent / received, cash paid / received)
-// and the other floor's account itself.
+// Forms of the exchange: one line of the khata (material sent / received, cash paid / received)
+// and the partner's account itself.
 
 import { useEffect, useMemo, useState } from 'react';
 import { Field, FormButtons, Modal, NumInput, Select, Calc, confirmAction } from './ui';
@@ -10,7 +10,7 @@ import { closedLock, exchangeDelta, itemLabel, byId, round2, stockAfter, stockBy
 import { EXCHANGE_LABEL, balanceWords, exchangeValue, isMaterial, lastExchangeRate, partnerAccount, balanceEffect } from '../store/exchange';
 import { PAYMENT_METHODS } from '../config';
 import { money, num, today, uid } from '../lib/format';
-import type { ExchangeKind, FloorEntry, FloorPartner } from '../types';
+import type { ExchangeKind, ExchangeEntry, ExchangePartner } from '../types';
 
 const KINDS: ExchangeKind[] = ['SENT', 'RECEIVED', 'PAID', 'GOT'];
 const KIND_HINT: Record<ExchangeKind, string> = {
@@ -21,9 +21,11 @@ const KIND_HINT: Record<ExchangeKind, string> = {
 };
 
 /** One line of the khata */
-export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { entry?: FloorEntry; partnerId: string; kind?: ExchangeKind; onClose: () => void }) {
+export function ExchangeForm({ entry, partnerId: startPartner, kind: startKind, onClose, onPartner }: { entry?: ExchangeEntry; partnerId: string; kind?: ExchangeKind; onClose: () => void; onPartner?: (id: string) => void }) {
   const db = useStore();
-  const partner = db.partners.find((p) => p.id === (entry?.partnerId ?? partnerId));
+  const [partnerId, setPartnerId] = useState(entry?.partnerId ?? startPartner);
+  const partner = db.partners.find((p) => p.id === partnerId);
+  const choosable = db.partners.filter((p) => p.active || p.id === partnerId);
   const cats = useMemo(() => byId(db.categories), [db.categories]);
   const stock = useMemo(() => stockByItem(db), [db]);
   const [kind, setKind] = useState<ExchangeKind>(entry?.kind ?? startKind ?? 'SENT');
@@ -50,7 +52,7 @@ export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { e
     if (r) setF((x) => ({ ...x, rate: r }));
   }, [f.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const draft: FloorEntry = {
+  const draft: ExchangeEntry = {
     id: entry?.id ?? '',
     partnerId: partner?.id ?? partnerId,
     date: f.date,
@@ -68,7 +70,7 @@ export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { e
   const balanceLine = (b: number) => (b ? `${balanceWords(b, partner)} ${money(Math.abs(b))}` : balanceWords(0, partner));
 
   const save = (next: boolean) => {
-    if (!partner) return notify('Set up the other floor first', 'error');
+    if (!partner) return notify('Add a partner first', 'error');
     if (!f.date) return notify('Enter the date', 'error');
     if (material) {
       if (!f.itemId) return notify('Choose the item', 'error');
@@ -81,8 +83,9 @@ export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { e
       return notify('The old item’s stock would go below zero (it was already used). Correct the later entries first.', 'error');
     const lock = closedLock(db, f.date, entry?.date);
     if (lock) return notify(lock, 'error');
-    const rec: FloorEntry = { ...draft, id: entry?.id ?? uid() };
+    const rec: ExchangeEntry = { ...draft, id: entry?.id ?? uid() };
     db.save('exchange', rec);
+    onPartner?.(rec.partnerId); // show the khata the line went into
     notify(material ? `${EXCHANGE_LABEL[kind]}: ${num(rec.qty ?? 0, 2)} ${item ? itemLabel(item, cats) : ''} = ${money(value)}` : `${EXCHANGE_LABEL[kind]}: ${money(value)}`);
     if (next && !entry) {
       setSaved((n) => n + 1);
@@ -104,7 +107,7 @@ export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { e
 
   return (
     <Modal
-      title={`${entry ? 'Edit' : 'New'} entry — ${partner?.name ?? 'other floor'}`}
+      title={entry ? 'Edit exchange entry' : 'New exchange entry'}
       onClose={onClose}
       width={640}
       footer={
@@ -119,6 +122,19 @@ export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { e
       }
     >
       <div className="form">
+        <Field label="Partner" wide>
+          {choosable.length > 1 ? (
+            <div className="chips fx-pchips">
+              {choosable.map((p) => (
+                <button type="button" key={p.id} className={`chip ${p.id === partnerId ? 'active' : ''}`} onClick={() => setPartnerId(p.id)}>
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <strong style={{ lineHeight: '34px' }}>{partner?.name}</strong>
+          )}
+        </Field>
         <Field label="What happened?" wide>
           <div className="inout fx-kinds">
             {KINDS.map((k) => (
@@ -169,13 +185,13 @@ export function ExchangeForm({ entry, partnerId, kind: startKind, onClose }: { e
           </>
         )}
       </div>
-      <p className="hint-line">Floor exchange is kept apart: it is not in Monthly Profit, expenses, company payables or customer billing. Material lines change stock only.</p>
+      <p className="hint-line">Exchange is kept apart: it is not in Monthly Profit, expenses, company payables or customer billing. Material lines change stock only.</p>
     </Modal>
   );
 }
 
-/** The other floor's account: name and the balance it started with */
-export function PartnerForm({ partner, onClose, onSaved }: { partner?: FloorPartner; onClose: () => void; onSaved?: (id: string) => void }) {
+/** A partner's account: name and the balance it started with */
+export function PartnerForm({ partner, onClose, onSaved }: { partner?: ExchangePartner; onClose: () => void; onSaved?: (id: string) => void }) {
   const db = useStore();
   const [f, setF] = useState({
     name: partner?.name ?? '',
@@ -186,10 +202,10 @@ export function PartnerForm({ partner, onClose, onSaved }: { partner?: FloorPart
     active: partner?.active ?? true,
   });
   const save = () => {
-    if (!f.name.trim()) return notify('Enter a name, e.g. BROTHER (UPPER FLOOR)', 'error');
+    if (!f.name.trim()) return notify('Enter the partner’s name', 'error');
     if (db.partners.some((p) => p.id !== partner?.id && p.name.trim().toLowerCase() === f.name.trim().toLowerCase())) return notify('That name is already used', 'error');
     const amount = Number(f.opening) || 0;
-    const rec: FloorPartner = {
+    const rec: ExchangePartner = {
       id: partner?.id ?? uid(),
       name: f.name.trim(),
       openingBalance: f.side === 'we' ? -amount : amount,
@@ -211,10 +227,10 @@ export function PartnerForm({ partner, onClose, onSaved }: { partner?: FloorPart
     }
   };
   return (
-    <Modal title={partner ? 'Edit other floor' : 'Other floor / partner'} onClose={onClose} width={560} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={partner ? del : undefined} />}>
+    <Modal title={partner ? `Edit ${partner.name}` : 'New exchange partner'} onClose={onClose} width={560} footer={<FormButtons onSave={save} onCancel={onClose} onDelete={partner ? del : undefined} />}>
       <div className="form">
         <Field label="Name" wide>
-          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. BROTHER (UPPER FLOOR)" autoFocus={!partner} />
+          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. UPPER FLOOR, RAZA EMBROIDERY" autoFocus={!partner} />
         </Field>
         <Field label="Balance when starting (Rs)" hint="Leave empty if nothing is owed either way">
           <NumInput value={f.opening} onChange={(v) => setF({ ...f, opening: v })} />

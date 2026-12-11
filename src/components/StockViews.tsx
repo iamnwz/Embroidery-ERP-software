@@ -11,7 +11,7 @@ import { ExchangeForm } from './exchangeForms';
 import { FIELD_LABELS } from '../config';
 import { fmtShort, money, num, today } from '../lib/format';
 import { downloadCSV } from '../lib/files';
-import type { FloorEntry, Move } from '../types';
+import type { ExchangeEntry, Move } from '../types';
 
 export const KIND_LABEL: Record<Move['kind'], string> = { IN: 'IN', OUT: 'OUT', RETURN: 'RETURN', ADJ: 'ADJUST' };
 
@@ -66,7 +66,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
   const db = useStore();
   const [form, setForm] = useState<'in' | 'out' | 'adj' | 'edit' | null>(null);
   const [edit, setEdit] = useState<Move | null>(null);
-  const [fx, setFx] = useState<FloorEntry | null>(null);
+  const [fx, setFx] = useState<ExchangeEntry | null>(null);
   const cats = useMemo(() => byId(db.categories), [db.categories]);
   const companies = useMemo(() => byId(db.companies), [db.companies]);
   const machines = useMemo(() => byId(db.machines), [db.machines]);
@@ -78,11 +78,11 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
   const rateRows = rateLines({ rates: db.rates.filter((r) => r.itemId === item.id) }, today());
 
   let bal = item.openingQty || 0;
-  type R = { id: string; date: string; type: string; who: string; bill: string; inQ: number; outQ: number; bal: number; rate?: number; note?: string; move?: Move; fx?: FloorEntry };
+  type R = { id: string; date: string; type: string; who: string; bill: string; inQ: number; outQ: number; bal: number; rate?: number; note?: string; move?: Move; fx?: ExchangeEntry };
   const rows: R[] = [{ id: 'open', date: '', type: 'OPENING', who: '', bill: '', inQ: item.openingQty || 0, outQ: 0, bal, rate: item.openingRate }];
   const partners = byId(db.partners);
   const lines = [
-    ...db.moves.filter((x) => x.itemId === item.id).map((m) => ({ date: m.date, m, e: undefined as FloorEntry | undefined })),
+    ...db.moves.filter((x) => x.itemId === item.id).map((m) => ({ date: m.date, m, e: undefined as ExchangeEntry | undefined })),
     ...db.exchange.filter((x) => x.itemId === item.id).map((e) => ({ date: e.date, m: undefined as Move | undefined, e })),
   ].sort((a, b) => a.date.localeCompare(b.date));
   for (const { m, e } of lines) {
@@ -103,7 +103,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
             note: m.note,
             move: m,
           }
-        : { id: e!.id, date: e!.date, type: e!.kind === 'SENT' ? 'FLOOR OUT' : 'FLOOR IN', who: partners.get(e!.partnerId)?.name ?? '', bill: '', inQ: d > 0 ? d : 0, outQ: d < 0 ? -d : 0, bal, rate: e!.rate, note: e!.note, fx: e },
+        : { id: e!.id, date: e!.date, type: e!.kind === 'SENT' ? 'EXCHANGE OUT' : 'EXCHANGE IN', who: partners.get(e!.partnerId)?.name ?? '', bill: '', inQ: d > 0 ? d : 0, outQ: d < 0 ? -d : 0, bal, rate: e!.rate, note: e!.note, fx: e },
     );
   }
 
@@ -126,7 +126,7 @@ export function ItemRegister({ itemId, onClose }: { itemId: string; onClose: () 
       >
         <div className="calc" style={{ marginBottom: 12 }}>
           <div><span>In stock now</span><strong className={isLow(item, line.balance) ? 'text-danger' : 'text-green'}>{num(line.balance, 2)} {item.unit ?? ''}</strong></div>
-          <div><span>Opening + IN − OUT ± other</span><strong>{num(line.opening, 2)} + {num(line.in, 2)} − {num(line.out, 2)}{line.returned || line.adjust || line.floor ? ` ${line.adjust - line.returned + line.floor >= 0 ? '+' : '−'} ${num(Math.abs(line.adjust - line.returned + line.floor), 2)}` : ''}</strong></div>
+          <div><span>Opening + IN − OUT ± other</span><strong>{num(line.opening, 2)} + {num(line.in, 2)} − {num(line.out, 2)}{line.returned || line.adjust || line.exchange ? ` ${line.adjust - line.returned + line.exchange >= 0 ? '+' : '−'} ${num(Math.abs(line.adjust - line.returned + line.exchange), 2)}` : ''}</strong></div>
           <div><span>Latest rate ({vr.basis})</span><strong>{vr.rate ? money(vr.rate) : '—'}</strong></div>
           <div><span>Usual company</span><strong>{item.companyId ? companies.get(item.companyId)?.name : '—'}</strong></div>
           <div><span>Low stock at</span><strong>{item.minQty ? num(item.minQty) : '—'}</strong></div>

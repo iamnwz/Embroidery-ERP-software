@@ -2,7 +2,7 @@
 // Orders, customers, operators and expenses are SAMPLE records (made up) for trying the software;
 // Settings -> "Factory reset" removes them and keeps the catalog items. Dates are relative to today.
 
-import type { Advance, Attendance, Company, Customer, DB, Employee, Expense, FloorEntry, Machine, Order, Production, Receipt, Shift, StitchEntry } from '../types';
+import type { Advance, Attendance, Company, Customer, DB, Employee, Expense, ExchangeEntry, Machine, Order, Production, Receipt, Shift, StitchEntry } from '../types';
 import { CATALOG_CATEGORIES, catalogItems } from './catalog';
 import { addDays, toISODate } from '../lib/format';
 import { attendanceId, stitchId } from '../store/selectors';
@@ -38,17 +38,22 @@ export function buildSeed(factoryName = 'M.EJAZ EMBROIDERY FACTORY'): DB {
   return { settings: { factoryName, isSample: true }, categories, companies, machines, items, rates: [], moves: [], entries: [], closings: [], archives: [], ...buildOrderSeed(T), ...buildStaffSeed(T), ...buildExpenseSeed(T), ...buildExchangeSeed(T, items) };
 }
 
-/** Sample floor exchange with the brother's floor (made up): material both ways and one cash settlement. */
+/** Sample exchange with two partners (made up): material both ways and cash settlements. */
 function buildExchangeSeed(T: string, items: DB['items']): Pick<DB, 'partners' | 'exchange'> {
   const D = (off: number) => addDays(T, off);
   const [a, b] = items;
-  const partners = [{ id: 'fp1', name: 'BROTHER (UPPER FLOOR)', openingBalance: 0, active: true }];
-  const exchange: FloorEntry[] = a && b
+  const partners = [
+    { id: 'fp1', name: 'UPPER FLOOR (BROTHER)', openingBalance: 0, active: true },
+    { id: 'fp2', name: 'RAZA EMBROIDERY', openingBalance: 1500, openingDate: D(-30), active: true },
+  ];
+  const exchange: ExchangeEntry[] = a && b
     ? [
         { id: 'fx1', partnerId: 'fp1', date: D(-20), kind: 'RECEIVED', itemId: a.id, qty: 20, rate: 450, note: 'Borrowed for urgent order' },
         { id: 'fx2', partnerId: 'fp1', date: D(-12), kind: 'RECEIVED', itemId: b.id, qty: 5, rate: 1200 },
         { id: 'fx3', partnerId: 'fp1', date: D(-6), kind: 'SENT', itemId: a.id, qty: 6, rate: 450, note: 'Returned part' },
         { id: 'fx4', partnerId: 'fp1', date: D(-2), kind: 'PAID', amount: 5000, method: 'Cash' },
+        { id: 'fx5', partnerId: 'fp2', date: D(-4), kind: 'SENT', itemId: a.id, qty: 4, rate: 470 },
+        { id: 'fx6', partnerId: 'fp2', date: D(-1), kind: 'GOT', amount: 2000, method: 'Online' },
       ]
     : [];
   return { partners, exchange };

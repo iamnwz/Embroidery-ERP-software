@@ -7,7 +7,7 @@
 //   item opening stock     = old opening + IN − OUT − RETURN of the cleared entries
 //   company opening balance = old opening + purchases − returns − payments ± adjustments cleared
 // Everything else (orders, production, customer payments, expenses, stitches, attendance, payroll,
-// stock adjustments, the floor exchange khata) stays in the app as it is. Stock adjustments and floor
+// stock adjustments, the exchange khata) stays in the app as it is. Stock adjustments and exchange
 // exchange lines are not folded: the balance is opening + every one of them, before and after a close.
 
 import type { Closing, ClosingSummary, CompanyEntry, DB, MonthArchive, Move } from '../types';

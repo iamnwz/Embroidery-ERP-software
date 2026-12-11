@@ -56,7 +56,7 @@ export default function CompaniesPage() {
         }
       />
       <div className="toolbar">
-        <Chips options={[{ id: 'suppliers' as const, label: 'Suppliers' }, { id: 'exchange' as const, label: 'Floor exchange' }]} value={tab} onChange={setTab} />
+        <Chips options={[{ id: 'suppliers' as const, label: 'Suppliers' }, { id: 'exchange' as const, label: 'Exchange' }]} value={tab} onChange={setTab} />
       </div>
       {tab === 'exchange' ? (
         <ExchangeView />

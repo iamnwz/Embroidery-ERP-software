@@ -69,12 +69,12 @@ function build(id: ReportId, db: DB, month: string, itemId: string): Report {
       return {
         title: 'Monthly stock statement',
         period: 'month',
-        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, { label: 'Opening', kind: 'num' }, { label: 'IN', kind: 'num' }, { label: 'OUT', kind: 'num' }, { label: 'Returned', kind: 'num' }, { label: 'Adjusted', kind: 'num' }, { label: 'Floor ±', kind: 'num' }, { label: 'Closing', kind: 'num' }],
+        cols: [{ label: 'Category' }, { label: 'Item' }, { label: 'Unit' }, { label: 'Opening', kind: 'num' }, { label: 'IN', kind: 'num' }, { label: 'OUT', kind: 'num' }, { label: 'Returned', kind: 'num' }, { label: 'Adjusted', kind: 'num' }, { label: 'Exchange ±', kind: 'num' }, { label: 'Closing', kind: 'num' }],
         rows: sortedItems.map((i) => {
           const a = start.get(i.id)!, b = close.get(i.id)!;
-          return [catName(i.id), title(i.id), i.unit ?? '', a.balance, round2(b.in - a.in), round2(b.out - a.out), round2(b.returned - a.returned), round2(b.adjust - a.adjust), round2(b.floor - a.floor), b.balance];
+          return [catName(i.id), title(i.id), i.unit ?? '', a.balance, round2(b.in - a.in), round2(b.out - a.out), round2(b.returned - a.returned), round2(b.adjust - a.adjust), round2(b.exchange - a.exchange), b.balance];
         }),
-        note: 'Opening (1st of month) + IN − OUT − Returned ± Adjusted ± Floor exchange = Closing (end of month).',
+        note: 'Opening (1st of month) + IN − OUT − Returned ± Adjusted ± Exchange = Closing (end of month).',
       };
     }
     case 'category': {
@@ -117,7 +117,7 @@ function build(id: ReportId, db: DB, month: string, itemId: string): Report {
       const partners = byId(db.partners);
       const lines = [
         ...db.moves.filter((x) => x.itemId === itemId).map((m) => ({ date: m.date, d: moveDelta(m), type: m.kind as string, who: m.kind === 'OUT' ? machines.get(m.machineId ?? '')?.name ?? '' : companies.get(m.companyId ?? '')?.name ?? '', bill: m.billNo ?? '', rate: m.rate ?? null, note: m.note ?? '' })),
-        ...db.exchange.filter((x) => x.itemId === itemId).map((e) => ({ date: e.date, d: exchangeDelta(e), type: e.kind === 'SENT' ? 'FLOOR OUT' : 'FLOOR IN', who: partners.get(e.partnerId)?.name ?? '', bill: '', rate: e.rate ?? null, note: e.note ?? '' })),
+        ...db.exchange.filter((x) => x.itemId === itemId).map((e) => ({ date: e.date, d: exchangeDelta(e), type: e.kind === 'SENT' ? 'EXCHANGE OUT' : 'EXCHANGE IN', who: partners.get(e.partnerId)?.name ?? '', bill: '', rate: e.rate ?? null, note: e.note ?? '' })),
       ].sort((a, b) => a.date.localeCompare(b.date));
       for (const m of lines) {
         bal = round2(bal + m.d);

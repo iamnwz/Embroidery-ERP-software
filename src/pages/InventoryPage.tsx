@@ -64,8 +64,8 @@ export default function InventoryPage() {
       phoneHide: true,
       cell: (i) => {
         const l = lines.get(i.id);
-        const o = Math.round(((l?.adjust ?? 0) - (l?.returned ?? 0) + (l?.floor ?? 0)) * 100) / 100;
-        return o ? <span title="Returns to company, stock corrections and floor exchange">{o > 0 ? '+' : '−'}{num(Math.abs(o), 2)}</span> : <span className="muted">—</span>;
+        const o = Math.round(((l?.adjust ?? 0) - (l?.returned ?? 0) + (l?.exchange ?? 0)) * 100) / 100;
+        return o ? <span title="Returns to company, stock corrections and exchange">{o > 0 ? '+' : '−'}{num(Math.abs(o), 2)}</span> : <span className="muted">—</span>;
       },
     },
     {

@@ -1,12 +1,12 @@
-// The floor exchange khata: material lent to / borrowed from the other floor (the brother's),
-// and cash settled between the two. Kept apart from everything else: these lines move stock,
+// The exchange khata: material lent to / borrowed from partners (another floor, a relative's unit,
+// a friendly company), and cash settled with them. Kept apart from everything else: these lines move stock,
 // and nothing here is counted in Monthly Profit, expenses, company payables or customer billing.
 //
 // Balance sign: + = they owe us, − = we owe them.
 //   material sent + cash we paid   → +
 //   material received + cash we got → −
 
-import type { DB, ExchangeKind, FloorEntry, FloorPartner } from '../types';
+import type { DB, ExchangeKind, ExchangeEntry, ExchangePartner } from '../types';
 import { round2 } from './selectors';
 
 export const EXCHANGE_LABEL: Record<ExchangeKind, string> = { SENT: 'Material sent', RECEIVED: 'Material received', PAID: 'Cash paid', GOT: 'Cash received' };
@@ -14,10 +14,10 @@ export const EXCHANGE_SHORT: Record<ExchangeKind, string> = { SENT: 'Sent', RECE
 export const isMaterial = (k: ExchangeKind) => k === 'SENT' || k === 'RECEIVED';
 
 /** Rupee value of one line (always positive): qty × rate for material, the amount for cash */
-export const exchangeValue = (e: Pick<FloorEntry, 'kind' | 'qty' | 'rate' | 'amount'>) => (isMaterial(e.kind) ? round2((e.qty ?? 0) * (e.rate ?? 0)) : round2(e.amount ?? 0));
+export const exchangeValue = (e: Pick<ExchangeEntry, 'kind' | 'qty' | 'rate' | 'amount'>) => (isMaterial(e.kind) ? round2((e.qty ?? 0) * (e.rate ?? 0)) : round2(e.amount ?? 0));
 
 /** What one line does to the balance (+ they owe us more) */
-export const balanceEffect = (e: Pick<FloorEntry, 'kind' | 'qty' | 'rate' | 'amount'>) => (e.kind === 'SENT' || e.kind === 'PAID' ? 1 : -1) * exchangeValue(e);
+export const balanceEffect = (e: Pick<ExchangeEntry, 'kind' | 'qty' | 'rate' | 'amount'>) => (e.kind === 'SENT' || e.kind === 'PAID' ? 1 : -1) * exchangeValue(e);
 
 export interface PartnerAccount {
   opening: number;
@@ -53,7 +53,7 @@ export function partnerAccount(db: ExDB, partnerId: string, upTo?: string): Part
 }
 
 export interface KhataRow {
-  entry: FloorEntry;
+  entry: ExchangeEntry;
   value: number;
   effect: number; // + / −
   balance: number; // running balance after this line
@@ -74,8 +74,8 @@ export function partnerKhata(db: ExDB, partnerId: string): KhataRow[] {
     });
 }
 
-/** "Brother owes us" / "We owe Brother" / "Settled" */
-export function balanceWords(balance: number, p?: Pick<FloorPartner, 'name'>) {
+/** "RAZA owes us" / "We owe RAZA" / "Settled" */
+export function balanceWords(balance: number, p?: Pick<ExchangePartner, 'name'>) {
   const name = p?.name || 'them';
   if (balance > 0) return `${name} owes us`;
   if (balance < 0) return `We owe ${name}`;

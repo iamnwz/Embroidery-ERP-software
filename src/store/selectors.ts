@@ -2,7 +2,7 @@
 // stock balances, item history, machine usage and company ledgers are all worked out
 // from the same stock movements (+ company payments / adjustments).
 
-import type { Closing, AttendanceStatus, Category, CompanyEntry, Customer, DB, FloorEntry, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
+import type { Closing, AttendanceStatus, Category, CompanyEntry, Customer, DB, ExchangeEntry, Item, Move, Order, OrderStatus, Rate, Shift } from '../types';
 import { fmtDate } from '../lib/format';
 import { salaryCost } from './payroll';
 
@@ -43,10 +43,10 @@ export const moveAmount = (m: Pick<Move, 'kind' | 'qty' | 'rate'>) => (m.kind ==
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Stock change of a floor exchange line: received adds, sent takes away, cash lines none */
-export const exchangeDelta = (e: Pick<FloorEntry, 'kind' | 'qty'>) => (e.kind === 'RECEIVED' ? e.qty ?? 0 : e.kind === 'SENT' ? -(e.qty ?? 0) : 0);
+/** Stock change of an exchange line: received adds, sent takes away, cash lines none */
+export const exchangeDelta = (e: Pick<ExchangeEntry, 'kind' | 'qty'>) => (e.kind === 'RECEIVED' ? e.qty ?? 0 : e.kind === 'SENT' ? -(e.qty ?? 0) : 0);
 
-type StockDB = Pick<DB, 'items' | 'moves'> & { exchange?: FloorEntry[] };
+type StockDB = Pick<DB, 'items' | 'moves'> & { exchange?: ExchangeEntry[] };
 
 export interface StockLine {
   opening: number;
@@ -54,13 +54,13 @@ export interface StockLine {
   out: number; // issued to machines
   returned: number; // returned to companies
   adjust: number; // ± corrections
-  floor: number; // ± floor exchange (received − sent)
+  exchange: number; // ± exchange (received − sent)
   balance: number;
 }
 
-/** Opening + IN − OUT − RETURN ± ADJ ± floor exchange = Balance, per item (optionally only movements up to a date) */
+/** Opening + IN − OUT − RETURN ± ADJ ± exchange = Balance, per item (optionally only movements up to a date) */
 export function stockLines(db: StockDB, upTo?: string) {
-  const m = new Map<string, StockLine>(db.items.map((i) => [i.id, { opening: i.openingQty || 0, in: 0, out: 0, returned: 0, adjust: 0, floor: 0, balance: i.openingQty || 0 }]));
+  const m = new Map<string, StockLine>(db.items.map((i) => [i.id, { opening: i.openingQty || 0, in: 0, out: 0, returned: 0, adjust: 0, exchange: 0, balance: i.openingQty || 0 }]));
   for (const mv of db.moves) {
     if (upTo && mv.date > upTo) continue;
     const l = m.get(mv.itemId);
@@ -76,12 +76,12 @@ export function stockLines(db: StockDB, upTo?: string) {
     const l = m.get(e.itemId);
     if (!l) continue;
     const d = exchangeDelta(e);
-    l.floor += d;
+    l.exchange += d;
     l.balance += d;
   }
   for (const l of m.values()) {
     l.balance = round2(l.balance);
-    l.floor = round2(l.floor);
+    l.exchange = round2(l.exchange);
   }
   return m;
 }

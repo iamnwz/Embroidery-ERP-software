@@ -148,7 +148,7 @@ test('year choices, tab names and months closed before archives existed', () => 
   assert.equal(monthProfit(fullHistory(old), '2026-09').lines[0].amount, 700);
 });
 
-test('yearly workbook: floor exchange is its own part (7), stock shows Floor ±, same after closing', async () => {
+test('yearly workbook: exchange is its own part (7), stock shows Exchange ±, same after closing', async () => {
   const db = withEntries();
   db.partners = [{ id: 'bro', name: 'BROTHER UPPER', openingBalance: 500, active: true }];
   db.exchange = [
@@ -157,9 +157,9 @@ test('yearly workbook: floor exchange is its own part (7), stock shows Floor ±,
   ];
   const a = await cells(db);
   const oct = a['Oct 26'].join('\n');
-  assert.ok(oct.includes('7  FLOOR EXCHANGE — NOT PART OF PROFIT'));
+  assert.ok(oct.includes('7  EXCHANGE — NOT PART OF PROFIT'));
   assert.ok(oct.includes('BROTHER UPPER — every entry'));
-  assert.ok(oct.includes('Floor ±'));
+  assert.ok(oct.includes('Exchange ±'));
   assert.ok(a['Nov 26'].join('\n').includes('Cash we got'));
   // the profit lines are not changed by the exchange (only the month-end stock value is)
   const plain = await cells(withEntries());
