@@ -171,3 +171,16 @@ test('yearly workbook: exchange is its own part (7), stock shows Exchange ±, sa
   const b = await cells(closed);
   for (const name of Object.keys(a)) a[name].forEach((line, i) => line !== b[name][i] && assert.match(line + b[name][i], /Closed month|not closed yet/, `${name} row ${i + 1}`));
 });
+
+test('yearly workbook: the Advances given table numbers the lines and shows the tick', async () => {
+  const db = withEntries();
+  db.advances = [
+    { id: 'ad1', employeeId: 'ali', date: '2026-10-15', amount: 500, checked: true },
+    { id: 'ad2', employeeId: 'ali', date: '2026-10-20', amount: 700 },
+  ];
+  const oct = (await cells(db))['Oct 26'];
+  const head = oct.find((l) => l.includes('"ADV (Rs)"') && l.includes('"Checked"'));
+  assert.ok(head, 'header row');
+  assert.ok(oct.some((l) => l.includes('"✓"') && l.includes('500')));
+  assert.ok(oct.some((l) => l.includes('700') && !l.includes('"✓"') && l.includes('ALI')));
+});

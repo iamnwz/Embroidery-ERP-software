@@ -593,8 +593,8 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
     w.gap();
     w.table({
       title: 'Advances given',
-      cols: [{ header: 'Date', kind: 'date' }, { header: 'Name' }, { header: 'Method' }, { header: 'Amount (Rs)', kind: 'money', total: true }, { header: 'Notes' }],
-      rows: advances.map((a) => [a.date, employees.get(a.employeeId)?.name ?? '?', a.method ?? '', a.amount, a.note ?? '']),
+      cols: [{ header: '#' }, { header: 'Date', kind: 'date' }, { header: 'Name' }, { header: 'ADV (Rs)', kind: 'money', total: true }, { header: 'Checked' }, { header: 'Notes' }],
+      rows: advances.map((a, i) => [i + 1, a.date, employees.get(a.employeeId)?.name ?? '?', a.amount, a.checked ? '✓' : '', a.note ?? '']),
       empty: `No advances in ${monthName}`,
     });
     w.gap();

@@ -90,12 +90,13 @@ On a computer the layout is unchanged.
 
 ## Staff & pay
 
-The Staff page is laid out like the factory's Excel sheet. It has four tabs:
+The Staff page is laid out like the factory's Excel sheet. It has five tabs:
 
 1. **Production**: pick a machine (1ST, 2ND …). Dates 1 to 30/31 run down the page, with Day and Night side by side (operator + stitches in thousands). Type `445` and press Enter to go to the next date. Each cell saves by itself, and clearing a cell deletes that entry. Empty rows suggest the operator from the day before, shown in grey. Below the sheet, each operator's card shows what they have earned so far and what is still to pay, which helps when someone asks for an advance mid-month. **All machines** shows the whole month for every machine and shift.
 2. **Attendance**: people down the side, dates across. Tap a box to change it: P → X (absent) → Off (paid) → L (late) → empty. The keys P, X, O and L also work. Tap a date at the top to mark everyone not yet marked as Present.
-3. **Month pay**: one table per pay type (operators, helpers & cropping, fixed salary). It shows work, rate, bonus, pay, advances, anything owed from before, and **To pay**. Tick **Paid** when the money is handed over. Click a name to see how the pay was worked out or to change this month's rate or bonus. **Show every column** brings back the full salary-sheet columns. The month's advances are listed below.
-4. **Staff list**: add people and set how they are paid. Click a name to see their month, edit details, give an advance or open their month pay.
+3. **Month pay**: one table per pay type (operators, helpers & cropping, fixed salary). It shows work, rate, bonus, pay, advances, anything owed from before, and **To pay**. Tick **Paid** when the money is handed over. Click a name to see how the pay was worked out or to change this month's rate or bonus. **Show every column** brings back the full salary-sheet columns.
+4. **Advances**: the month's advance register, line by line like the Excel sheet: **#**, **Name**, **ADV**, date, note and a ✓ tick box. Type a few letters of a name and press Enter to pick it (only names from the Staff list are accepted). Then type the amount and press Enter: the line is saved and the cursor is back on a new name. The same person can have many lines. Amounts, dates and notes are edited in place, and ↑ ↓ / Enter move up and down the column. The tick (checked / settled) is only a mark; it never changes the pay. At the top are the month's total, checked and not checked. Below the sheet is the total per person; click it to open that person's month pay. Every line comes off that person's pay in Month pay, and is listed in the yearly Excel (part 5, "Advances given", with the tick).
+5. **Staff list**: add people and set how they are paid. Click a name to see their month, edit details, give an advance or open their month pay.
 
 **Enter one day** (top right) puts every machine, attendance and any advances given that day on one screen.
 

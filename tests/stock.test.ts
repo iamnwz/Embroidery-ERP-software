@@ -630,3 +630,33 @@ test('Exchange: several partners each keep their own balance; stock adds up acro
   assert.equal(stock(), 115);
   assert.deepEqual([partnerAccount(s(), 'up').balance, partnerAccount(s(), 'raza').balance], [0, 0]);
 });
+
+/* ======================= Advances sheet ======================= */
+
+test('Advances sheet: many lines per person add up in Month pay; editing, ticking and deleting stay in step', async () => {
+  const { payFor } = await import('../src/store/payroll');
+  s().save('employees', { id: 'ali', name: 'ALI', active: true, payType: 'FIXED', payRate: 30000 });
+  s().save('employees', { id: 'asad', name: 'ASAD', active: true, payType: 'FIXED', payRate: 20000 });
+  const ali = () => payFor(s(), s().employees.find((e) => e.id === 'ali')!, '2026-11');
+  // typed down the sheet like the Excel register: the same name on several lines
+  s().save('advances', { id: 'a1', employeeId: 'ali', date: '2026-11-02', amount: 5000, method: 'Cash' });
+  s().save('advances', { id: 'a2', employeeId: 'asad', date: '2026-11-02', amount: 3000, method: 'Cash' });
+  s().save('advances', { id: 'a3', employeeId: 'ali', date: '2026-11-09', amount: 2500, method: 'Cash' });
+  assert.deepEqual([ali().advances, ali().net], [7500, 22500]);
+  // edit the amount in place → the deduction follows
+  s().save('advances', { ...s().advances.find((a) => a.id === 'a3')!, amount: 4000 });
+  assert.deepEqual([ali().advances, ali().net], [9000, 21000]);
+  // the tick changes nothing in the pay
+  s().save('advances', { ...s().advances.find((a) => a.id === 'a1')!, checked: true });
+  assert.equal(s().advances.find((a) => a.id === 'a1')!.checked, true);
+  assert.equal(ali().advances, 9000);
+  // a line moved to the next month leaves this month's pay
+  s().save('advances', { ...s().advances.find((a) => a.id === 'a3')!, date: '2026-12-01' });
+  assert.equal(ali().advances, 5000);
+  s().remove('advances', 'a1');
+  assert.equal(ali().advances, 0);
+  // the tick is saved in its own column
+  const def = TABLES.find((t) => t.key === 'advances')!;
+  assert.deepEqual(toRow(def, { id: 'x', employeeId: 'ali', date: '2026-11-03', amount: 100, checked: true }), { id: 'x', employee_id: 'ali', date: '2026-11-03', amount: 100, method: null, note: null, checked: true });
+  assert.deepEqual(fromRow(def, { id: 'x', employee_id: 'ali', date: '2026-11-03', amount: '100', method: null, note: null, checked: null }), { id: 'x', employeeId: 'ali', date: '2026-11-03', amount: 100 });
+});

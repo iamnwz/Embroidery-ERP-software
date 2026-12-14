@@ -211,6 +211,8 @@ export interface Advance {
   amount: number;
   method?: string;
   note?: string;
+  /** ticked on the Advances sheet (checked / settled), like the tick box of the Excel register */
+  checked?: boolean;
 }
 
 /** One person's pay for one month (id = pay-YYYY-MM-employee). Days, stitches and advances are

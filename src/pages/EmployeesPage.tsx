@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CalendarCheck, ChevronLeft, ChevronRight, ClipboardCheck, Download, HandCoins, Pencil, Factory, UserPlus, Users, Wallet } from 'lucide-react';
+import { AdvanceSheet } from '../components/advanceSheet';
 import { Modal, PageHeader, SearchBox, Sheet, type Col } from '../components/ui';
 import { DailyEntry, EmployeeForm } from '../components/staffForms';
 import { AllMachinesGrid } from '../components/staffDays';
@@ -12,19 +13,20 @@ import { addMonths, currentMonth, fmtMonth, fmtShort, matches, money, num, today
 import { downloadCSV } from '../lib/files';
 import { useLinkParams } from '../lib/useParams';
 import type { Advance, AttendanceStatus, Employee } from '../types';
-import { AdvanceForm, AdvancesView, PayrollForm, PayrollView, payrollCSV } from '../components/payroll';
+import { AdvanceForm, PayrollForm, PayrollView, payrollCSV } from '../components/payroll';
 import { payFor, rateText } from '../store/payroll';
 
 /** Laid out like the factory's Excel sheet: production per machine (dates 1–31), attendance, pay, staff. */
-type View = 'production' | 'attendance' | 'pay' | 'people';
+type View = 'production' | 'attendance' | 'pay' | 'advances' | 'people';
 const VIEWS: { id: View; label: string; hint: string; icon: typeof Factory }[] = [
   { id: 'production', label: 'Production', hint: 'Stitches per machine, dates 1–31', icon: Factory },
   { id: 'attendance', label: 'Attendance', hint: 'P / X / Off for the month', icon: ClipboardCheck },
   { id: 'pay', label: 'Month pay', hint: 'Who gets how much', icon: Wallet },
+  { id: 'advances', label: 'Advances', hint: 'NAME · ADV line by line', icon: HandCoins },
   { id: 'people', label: 'Staff list', hint: 'Names, work and pay rates', icon: Users },
 ];
 /** Old links (?tab=payroll from Monthly Profit, etc.) still land in the right place */
-const FROM_TAB: Record<string, View> = { days: 'production', production: 'production', attendance: 'attendance', pay: 'pay', payroll: 'pay', advances: 'pay', people: 'people' };
+const FROM_TAB: Record<string, View> = { days: 'production', production: 'production', attendance: 'attendance', pay: 'pay', payroll: 'pay', advances: 'advances', adv: 'advances', people: 'people' };
 
 export default function EmployeesPage() {
   const db = useStore();
@@ -78,7 +80,7 @@ export default function EmployeesPage() {
           <button className="icon-btn" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month"><ChevronRight size={18} /></button>
         </div>
         {!thisMonth && <button className="btn btn-ghost" onClick={() => setMonth(currentMonth())}>Back to this month</button>}
-        {(view === 'pay' || view === 'people') && <SearchBox value={q} onChange={setQ} placeholder="Search name…" />}
+        {(view === 'pay' || view === 'advances' || view === 'people') && <SearchBox value={q} onChange={setQ} placeholder="Search name…" />}
         <span className="spacer" />
         {view === 'pay' && <button className="btn" onClick={() => openAdvance('new')}><HandCoins size={16} /> Give advance</button>}
         {view === 'people' && <button className="btn" onClick={() => setForm('new')}><UserPlus size={16} /> Add person</button>}
@@ -92,14 +94,14 @@ export default function EmployeesPage() {
       {view === 'pay' && (
         <>
           <PayrollView month={month} q={qMatch} onOpen={setPay} />
-          <details className="fold" open={monthAdvances.length > 0 && monthAdvances.length <= 8}>
-            <summary>
-              Advances given in {fmtMonth(month)} <span className="muted">· {monthAdvances.length} · {money(monthAdvances.reduce((s, a) => s + a.amount, 0))}</span>
-            </summary>
-            <AdvancesView month={month} q={qMatch} onOpen={(a) => openAdvance(a)} />
-          </details>
+          <p className="pf-note">
+            Advances in {fmtMonth(month)}: <b>{money(monthAdvances.reduce((s, a) => s + a.amount, 0))}</b> in {monthAdvances.length} {monthAdvances.length === 1 ? 'line' : 'lines'} — already taken off each person above.{' '}
+            <button type="button" className="link-btn" onClick={() => setView('advances')}>Open the Advances sheet</button>
+          </p>
         </>
       )}
+
+      {view === 'advances' && <AdvanceSheet month={month} q={qMatch} onPay={setPay} />}
 
       {view === 'people' && <PeopleView month={month} q={q} onOpen={setOpen} />}
 

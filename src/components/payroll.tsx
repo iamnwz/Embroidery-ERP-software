@@ -297,29 +297,6 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
   );
 }
 
-/** Date-wise advance log of the month, like the ADV list of the salary sheet */
-export function AdvancesView({ month, q, onOpen }: { month: string; q: (e: Employee) => boolean; onOpen: (a: Advance) => void }) {
-  const db = useStore();
-  const byEmp = new Map(db.employees.map((e) => [e.id, e]));
-  const rows = db.advances
-    .filter((a) => a.date.slice(0, 7) === month && (!byEmp.get(a.employeeId) || q(byEmp.get(a.employeeId)!)))
-    .sort((a, b) => b.date.localeCompare(a.date));
-  return (
-    <Sheet
-      cols={[
-        { label: 'Date', cell: (a: Advance) => <span className="nowrap">{fmtShort(a.date)}</span> },
-        { label: 'Name', cell: (a: Advance) => <span className="strong">{byEmp.get(a.employeeId)?.name ?? '?'}</span> },
-        { label: 'Amount', num: true, cell: (a: Advance) => <span className="strong">{num(a.amount)}</span>, total: (l: Advance[]) => num(l.reduce((s, a) => s + a.amount, 0)) },
-        { label: 'Paid by', cell: (a: Advance) => a.method ?? '' },
-        { label: 'Note', cell: (a: Advance) => <span className="muted">{a.note}</span> },
-      ]}
-      rows={rows}
-      onRowClick={onOpen}
-      empty="No advances this month. Give them on the daily sheet, or with “Give advance”."
-    />
-  );
-}
-
 export function AdvanceForm({ advance, employeeId, onClose }: { advance?: Advance; employeeId?: string; onClose: () => void }) {
   const db = useStore();
   const [f, setF] = useState({

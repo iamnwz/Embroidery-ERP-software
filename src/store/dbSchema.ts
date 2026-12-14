@@ -53,7 +53,7 @@ export const TABLES: TableDef[] = [
     nums: ['pay_rate'],
     alias: { designation: 'role' },
   },
-  { key: 'advances', table: 'staff_advances', cols: ['employee_id', 'date', 'amount', 'method', 'note'], nums: ['amount'], optional: true },
+  { key: 'advances', table: 'staff_advances', cols: ['employee_id', 'date', 'amount', 'method', 'note', 'checked'], nums: ['amount'], optional: true },
   {
     key: 'payroll',
     table: 'payroll',
