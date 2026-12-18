@@ -660,3 +660,16 @@ test('Advances sheet: many lines per person add up in Month pay; editing, tickin
   assert.deepEqual(toRow(def, { id: 'x', employeeId: 'ali', date: '2026-11-03', amount: 100, checked: true }), { id: 'x', employee_id: 'ali', date: '2026-11-03', amount: 100, method: null, note: null, checked: true });
   assert.deepEqual(fromRow(def, { id: 'x', employee_id: 'ali', date: '2026-11-03', amount: '100', method: null, note: null, checked: null }), { id: 'x', employeeId: 'ali', date: '2026-11-03', amount: 100 });
 });
+
+test('Advances sheet: lines keep the order they were typed, drafts included; new or unknown lines go last', async () => {
+  const { orderLines } = await import('../src/components/advanceSheet.tsx');
+  const s = (id: string) => ({ id });
+  // no remembered order: saved lines in saved order, then drafts
+  assert.deepEqual(orderLines([s('a'), s('b')], [s('d1')]).map((x) => x.id), ['a', 'b', 'd1']);
+  // a draft typed between saved lines keeps its place, also after it is saved (same id)
+  const order = ['a', 'd1', 'b', 'd2'];
+  assert.deepEqual(orderLines([s('a'), s('b')], [s('d1'), s('d2')], order).map((x) => x.id), ['a', 'd1', 'b', 'd2']);
+  assert.deepEqual(orderLines([s('a'), s('b'), s('d1')], [s('d2')], order).map((x) => x.id), ['a', 'd1', 'b', 'd2']);
+  // deleted lines drop out; a line saved on another device comes last
+  assert.deepEqual(orderLines([s('a'), s('x')], [s('d2')], order).map((x) => x.id), ['a', 'd2', 'x']);
+});

@@ -1,11 +1,17 @@
 // Advances register of one month, laid out like the factory's Excel sheet:
 //   #  ·  NAME  ·  ADV  ·  date  ·  note  ·  ✓
-// Every line is a row of staff_advances, so Month pay (deduction and carry-forward) and the yearly
-// Excel pick it up with no extra step. Typing goes down the sheet: pick a name, type the amount,
-// press Enter — the line is saved and the cursor is back on a new name.
+// Every line with an amount is a row of staff_advances, so Month pay (deduction and carry-forward)
+// and the yearly Excel pick it up with no extra step.
+//
+// Keyboard, like Excel: Enter always goes DOWN one row in the same column, never sideways.
+// NAME is a dropdown of the Staff list: click it (or type a letter / Space) to open, ↑ ↓ to move,
+// Enter picks and closes. Enter on a closed NAME never reopens it; it moves to the next row's NAME.
+//
+// Names can be typed first and amounts later: a line with a name but no ADV yet is a draft kept on
+// this device (Rs 0 in Month pay). The moment its ADV is typed it is saved like any other line.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Download, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Download, Trash2 } from 'lucide-react';
 import { Chips, confirmAction } from './ui';
 import { notify } from './ui/toast';
 import { useStore } from '../store/store';
@@ -14,8 +20,13 @@ import { downloadCSV } from '../lib/files';
 import type { Advance, Employee } from '../types';
 
 type Show = 'all' | 'open' | 'done';
-type Nav = (ev: React.KeyboardEvent<HTMLElement>, row: number, col: number) => void;
-const NEW = 'new';
+/** A line with a name but no amount yet (kept on this device until the ADV is typed) */
+export type AdvDraft = { id: string; employeeId: string; date: string; note?: string; checked?: boolean };
+type Line = { a: Advance; draft: boolean };
+type Move = (row: number, col: number) => boolean;
+
+const DRAFTS_KEY = 'emb-advance-drafts';
+const ORDER_KEY = 'emb-advance-order';
 
 /** Last day of a 'YYYY-MM' month */
 const monthEnd = (ym: string) => {
@@ -23,93 +34,172 @@ const monthEnd = (ym: string) => {
   return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 };
 
+/** A value kept in this browser (survives a reload); never sent anywhere */
+function useLocal<T>(key: string, init: T): [T, (f: (v: T) => T) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : init;
+    } catch {
+      return init;
+    }
+  });
+  const set = (f: (v: T) => T) =>
+    setV((old) => {
+      const next = f(old);
+      try {
+        localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        /* storage full or blocked: keep it for this visit */
+      }
+      return next;
+    });
+  return [v, set];
+}
+
+/**
+ * The sheet's line order: the order the lines were typed (as remembered on this device), then any
+ * line not in that list (saved elsewhere, or before) in the order it was saved.
+ */
+export function orderLines<T extends { id: string }>(saved: T[], drafts: T[], order: string[] = []): T[] {
+  const byId = new Map([...saved, ...drafts].map((x) => [x.id, x]));
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const id of order) {
+    const x = byId.get(id);
+    if (x && !seen.has(id)) {
+      out.push(x);
+      seen.add(id);
+    }
+  }
+  for (const x of [...saved, ...drafts]) if (!seen.has(x.id)) {
+    out.push(x);
+    seen.add(x.id);
+  }
+  return out;
+}
+
 export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employee) => boolean; onPay: (employeeId: string) => void }) {
   const db = useStore();
   const table = useRef<HTMLTableElement>(null);
   const [show, setShow] = useState<Show>('all');
+  const [drafts, setDrafts] = useLocal<AdvDraft[]>(DRAFTS_KEY, []);
+  const [orders, setOrders] = useLocal<Record<string, string[]>>(ORDER_KEY, {});
   const byEmp = useMemo(() => new Map(db.employees.map((e) => [e.id, e])), [db.employees]);
   const staff = useMemo(() => db.employees.filter((e) => e.active).sort((a, b) => a.name.localeCompare(b.name)), [db.employees]);
 
-  // the month's lines in date order; lines of the same day stay in the order they were typed
-  const all = useMemo(
-    () =>
-      db.advances
-        .map((a, k) => ({ a, k }))
-        .filter(({ a }) => a.date.slice(0, 7) === month)
-        .sort((x, y) => x.a.date.localeCompare(y.a.date) || x.k - y.k)
-        .map(({ a }) => a),
-    [db.advances, month],
-  );
-  const rows = all.filter((a) => {
+  const saved = useMemo(() => db.advances.filter((a) => a.date.slice(0, 7) === month), [db.advances, month]);
+  const savedIds = useMemo(() => new Set(db.advances.map((a) => a.id)), [db.advances]);
+  // a draft whose line got saved (here or on another device) is no longer a draft
+  const monthDrafts = drafts.filter((d) => d.date.slice(0, 7) === month && !savedIds.has(d.id));
+  const all: Line[] = orderLines(
+    saved.map((a) => ({ id: a.id, line: { a, draft: false } })),
+    monthDrafts.map((d) => ({ id: d.id, line: { a: { ...d, amount: 0, method: 'Cash' }, draft: true } })),
+    orders[month],
+  ).map((x) => x.line);
+  const rows = all.filter(({ a }) => {
     const e = byEmp.get(a.employeeId);
     if (e && !q(e)) return false;
     return show === 'all' || (show === 'done') === !!a.checked;
   });
 
-  const total = (l: Advance[]) => l.reduce((s, a) => s + a.amount, 0);
-  const done = all.filter((a) => a.checked);
+  const total = (l: Line[]) => l.reduce((s, { a }) => s + a.amount, 0);
+  const done = all.filter((l) => l.a.checked);
+  const waiting = all.filter((l) => l.draft).length;
   const people = useMemo(() => {
     const m = new Map<string, { n: number; sum: number }>();
-    for (const a of all) {
+    for (const a of saved) {
       const p = m.get(a.employeeId) ?? { n: 0, sum: 0 };
       p.n += 1;
       p.sum += a.amount;
       m.set(a.employeeId, p);
     }
     return [...m.entries()].sort((x, y) => y[1].sum - x[1].sum);
-  }, [all]);
+  }, [saved]);
 
   const defaultDate = () => {
     const t = today();
     if (t.slice(0, 7) === month) return t;
-    return all.length ? all[all.length - 1].date : t < month ? `${month}-01` : monthEnd(month);
+    return all.length ? all[all.length - 1].a.date : t < month ? `${month}-01` : monthEnd(month);
   };
 
+  /* ---- focus moves: every box has data-r (row, or the blank row) and data-c (column) ---- */
+  const cell = (row: number, col: number) =>
+    table.current?.querySelector<HTMLElement>(`[data-r="${row >= rows.length ? 'new' : row}"][data-c="${col}"]`) ?? null;
+  const focusEl = (el: HTMLElement | null) => {
+    if (!el) return false;
+    el.focus();
+    if (el instanceof HTMLInputElement && el.type !== 'date') el.select();
+    return true;
+  };
+  const move: Move = (row, col) => row >= 0 && row <= rows.length && focusEl(cell(row, col));
+  // after a new line appears, put the cursor on it (it takes the blank row's place)
+  const pending = useRef<{ id: string; col: number } | null>(null);
+  useEffect(() => {
+    if (!pending.current) return;
+    const { id, col } = pending.current;
+    pending.current = null;
+    focusEl(table.current?.querySelector<HTMLElement>(`tr[data-id="${id}"] [data-c="${col}"]`) ?? null);
+  });
+
+  /* ---- changes ---- */
   const warnPaid = (employeeId: string, date: string) => {
     if (db.payroll.some((p) => p.employeeId === employeeId && p.month === date.slice(0, 7) && p.paid))
       notify(`${byEmp.get(employeeId)?.name ?? 'This person'} is already marked paid for ${fmtMonth(date.slice(0, 7))} — check Month pay`, 'error');
   };
-  const update = (a: Advance, patch: Partial<Advance>) => {
+  const dropDraft = (id: string) => setDrafts((l) => l.filter((d) => d.id !== id));
+  const update = ({ a, draft }: Line, patch: Partial<Advance>) => {
     const rec = { ...a, ...patch };
+    if (patch.date && patch.date.slice(0, 7) !== month) notify(`Moved to ${fmtMonth(patch.date.slice(0, 7))}`);
+    if (draft) {
+      if (rec.amount > 0) {
+        // the ADV is in: save the line for real (same id, so it keeps its place)
+        db.save('advances', { id: rec.id, employeeId: rec.employeeId, date: rec.date, amount: rec.amount, method: 'Cash', note: rec.note, checked: rec.checked });
+        dropDraft(rec.id);
+        warnPaid(rec.employeeId, rec.date);
+      } else {
+        setDrafts((l) => l.map((d) => (d.id === rec.id ? { id: d.id, employeeId: rec.employeeId, date: rec.date, note: rec.note, checked: rec.checked } : d)));
+      }
+      return;
+    }
     db.save('advances', rec);
     if (patch.employeeId || patch.amount !== undefined || patch.date) warnPaid(rec.employeeId, rec.date);
-    if (patch.date && patch.date.slice(0, 7) !== month) notify(`Moved to ${fmtMonth(patch.date.slice(0, 7))}`);
   };
-  const del = async (a: Advance) => {
+  const del = async ({ a, draft }: Line) => {
+    if (draft) return dropDraft(a.id);
     if (await confirmAction(`Delete the advance of ${money(a.amount)} to ${byEmp.get(a.employeeId)?.name ?? '?'} (${fmtShort(a.date)})?`)) db.remove('advances', a.id);
   };
   const tickAll = (on: boolean) => {
-    for (const a of rows) if (!!a.checked !== on) db.save('advances', { ...a, checked: on });
+    for (const l of rows) if (!!l.a.checked !== on) update(l, { checked: on });
   };
-
-  /* Enter / ↑ ↓ move up and down the column, like Excel */
-  const nav: Nav = (ev, row, col) => {
-    const to = ev.key === 'Enter' || ev.key === 'ArrowDown' ? row + 1 : ev.key === 'ArrowUp' ? row - 1 : null;
-    if (to === null) return;
-    if (to < 0) return;
-    const target = table.current?.querySelector<HTMLElement>(`[data-nav="${to >= rows.length ? NEW : to}-${col}"]`);
-    if (target) {
-      ev.preventDefault();
-      target.focus();
-      if (target instanceof HTMLInputElement) target.select();
-    }
+  /** The blank row got a name: a new line (saved if it has an ADV, else a draft) */
+  const addLine = (f: { employeeId: string; amount: number; date: string; note?: string }) => {
+    const id = uid();
+    setOrders((o) => ({ ...o, [month]: [...all.map((l) => l.a.id), id] }));
+    if (f.amount > 0) {
+      db.save('advances', { id, employeeId: f.employeeId, date: f.date, amount: f.amount, method: 'Cash', note: f.note });
+      warnPaid(f.employeeId, f.date);
+    } else setDrafts((l) => [...l, { id, employeeId: f.employeeId, date: f.date, note: f.note }]);
+    if (f.date.slice(0, 7) !== month) notify(`Saved in ${fmtMonth(f.date.slice(0, 7))}`);
+    if (show === 'done') setShow('all');
+    pending.current = { id, col: 0 };
   };
 
   const exportCSV = () =>
     downloadCSV(
       `advances-${month}.csv`,
       ['#', 'Name', 'ADV (Rs)', 'Date', 'Note', 'Checked'],
-      rows.map((a, i) => [i + 1, byEmp.get(a.employeeId)?.name ?? '?', a.amount, a.date, a.note ?? '', a.checked ? 'Yes' : '']),
+      rows.map(({ a, draft }, i) => [i + 1, byEmp.get(a.employeeId)?.name ?? '?', draft ? '' : a.amount, a.date, a.note ?? '', a.checked ? 'Yes' : '']),
     );
 
-  const allTicked = rows.length > 0 && rows.every((a) => a.checked);
+  const allTicked = rows.length > 0 && rows.every((l) => l.a.checked);
 
   return (
     <>
       <div className="adv-sum">
-        <div><span>Advances in {fmtMonth(month)}</span><strong>{money(total(all))}</strong><small>{num(all.length)} {all.length === 1 ? 'line' : 'lines'} · {num(people.length)} {people.length === 1 ? 'person' : 'people'}</small></div>
+        <div><span>Advances in {fmtMonth(month)}</span><strong>{money(total(all))}</strong><small>{num(saved.length)} {saved.length === 1 ? 'line' : 'lines'} · {num(people.length)} {people.length === 1 ? 'person' : 'people'}</small></div>
         <div><span>Checked</span><strong className="text-green">{money(total(done))}</strong><small>{num(done.length)} ticked</small></div>
-        <div><span>Not checked</span><strong>{money(total(all) - total(done))}</strong><small>{num(all.length - done.length)} to check</small></div>
+        <div><span>Not checked</span><strong>{money(total(all) - total(done))}</strong><small>{waiting ? <span className="adv-wait">{num(waiting)} {waiting === 1 ? 'name' : 'names'} waiting for ADV</span> : `${num(all.length - done.length)} to check`}</small></div>
       </div>
 
       <div className="toolbar" style={{ marginBottom: 8 }}>
@@ -145,10 +235,10 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
             </tr>
           </thead>
           <tbody>
-            {rows.map((a, i) => (
-              <AdvRow key={a.id} a={a} n={i + 1} row={i} staff={staff} byEmp={byEmp} nav={nav} onChange={(p) => update(a, p)} onDelete={() => del(a)} onPay={onPay} />
+            {rows.map((l, i) => (
+              <AdvRow key={l.a.id} line={l} n={i + 1} row={i} staff={staff} byEmp={byEmp} move={move} onChange={(p) => update(l, p)} onDelete={() => del(l)} />
             ))}
-            <NewRow key={month} month={month} n={rows.length + 1} staff={staff} defaultDate={defaultDate} nav={nav} lastRow={rows.length - 1} onAdd={(rec) => { db.save('advances', rec); warnPaid(rec.employeeId, rec.date); if (rec.date.slice(0, 7) !== month) notify(`Saved in ${fmtMonth(rec.date.slice(0, 7))}`); }} />
+            <NewRow key={month} month={month} n={rows.length + 1} row={rows.length} staff={staff} defaultDate={defaultDate} move={move} onAdd={addLine} />
           </tbody>
           {rows.length > 0 && (
             <tfoot>
@@ -163,7 +253,8 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
         </table>
       </div>
       <p className="pf-note">
-        Pick a name, type the ADV and press <b>Enter</b> — the line is saved and a new one starts. The same person can have many lines. Every line is taken off that person’s pay in <b>Month pay</b> (a minus carries into next month) and goes into the yearly Excel. Tick ✓ when a line is checked.
+        Click a <b>Name</b> to open the Staff list, use ↑ ↓ and press <b>Enter</b> to pick. <b>Enter</b> always goes down to the next row in the same column — type all the names first and the ADV amounts later if you like.
+        A name without ADV is kept on this device and counts as Rs 0; it is saved as soon as its ADV is typed. Every line is taken off that person’s pay in <b>Month pay</b> (a minus carries into next month) and goes into the yearly Excel. Tick ✓ when a line is checked.
       </p>
 
       {people.length > 0 && (
@@ -184,19 +275,31 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
   );
 }
 
-/* ---------- one saved line, edited in place ---------- */
-function AdvRow({ a, n, row, staff, byEmp, nav, onChange, onDelete, onPay }: {
-  a: Advance; n: number; row: number; staff: Employee[]; byEmp: Map<string, Employee>; nav: Nav;
-  onChange: (p: Partial<Advance>) => void; onDelete: () => void; onPay: (id: string) => void;
+/** Enter / ↓ go down, ↑ goes up, in the same column (the date box keeps ↑ ↓ for the date itself) */
+const vertical = (ev: React.KeyboardEvent<HTMLElement>, row: number, col: number, move: Move, arrows = true) => {
+  const to = ev.key === 'Enter' || (arrows && ev.key === 'ArrowDown') ? row + 1 : arrows && ev.key === 'ArrowUp' ? row - 1 : null;
+  if (to === null) return;
+  ev.preventDefault();
+  move(to, col);
+};
+
+/* ---------- one line, edited in place ---------- */
+function AdvRow({ line, n, row, staff, byEmp, move, onChange, onDelete }: {
+  line: Line; n: number; row: number; staff: Employee[]; byEmp: Map<string, Employee>; move: Move;
+  onChange: (p: Partial<Advance>) => void; onDelete: () => void;
 }) {
+  const { a, draft } = line;
   const [amt, setAmt] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const commitAmt = () => {
     if (amt === null) return;
     const v = Number(amt);
-    if (amt.trim() === '' || !(v > 0)) notify('An advance needs an amount — use the bin to delete the line', 'error');
-    else if (v !== a.amount) onChange({ amount: v });
     setAmt(null);
+    if (amt.trim() === '' || !(v > 0)) {
+      if (!draft) notify('A saved line needs an amount — use the bin to delete the line', 'error');
+      return;
+    }
+    if (v !== a.amount) onChange({ amount: v });
   };
   const commitNote = () => {
     if (note === null) return;
@@ -205,42 +308,50 @@ function AdvRow({ a, n, row, staff, byEmp, nav, onChange, onDelete, onPay }: {
   };
   const emp = byEmp.get(a.employeeId);
   return (
-    <tr className={a.checked ? 'adv-done' : ''}>
+    <tr data-id={a.id} className={`${a.checked ? 'adv-done' : ''} ${draft ? 'adv-draft' : ''}`} title={draft ? 'Waiting for the ADV amount — kept on this device until it is typed' : undefined}>
       <td className="adv-n" data-label="#">{n}</td>
       <td className="cell-primary" data-label="Name">
-        <StaffPicker
+        <NameSelect
           value={a.employeeId}
           staff={emp && !emp.active ? [...staff, emp] : staff}
-          nav={`${row}-0`}
+          row={row}
           onPick={(id) => id !== a.employeeId && onChange({ employeeId: id })}
-          onKey={(ev) => nav(ev, row, 0)}
-          onOpen={() => onPay(a.employeeId)}
+          move={move}
         />
       </td>
       <td className="num" data-label="ADV (Rs)">
         <input
           className="input num-in adv-amt"
           inputMode="decimal"
-          data-nav={`${row}-1`}
-          value={amt ?? String(a.amount)}
+          data-r={row}
+          data-c={1}
+          placeholder={draft ? 'ADV' : ''}
+          value={amt ?? (a.amount ? String(a.amount) : '')}
           onChange={(e) => setAmt(e.target.value.replace(/[^\d.]/g, ''))}
           onFocus={(e) => e.target.select()}
           onBlur={commitAmt}
-          onKeyDown={(e) => { if (e.key === 'Escape') { setAmt(null); (e.target as HTMLInputElement).blur(); } nav(e, row, 1); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setAmt(null);
+              return;
+            }
+            vertical(e, row, 1, move);
+          }}
         />
       </td>
       <td data-label="Date">
-        <input className="input adv-date" type="date" data-nav={`${row}-2`} value={a.date} onChange={(e) => e.target.value && onChange({ date: e.target.value })} onKeyDown={(e) => nav(e, row, 2)} />
+        <input className="input adv-date" type="date" data-r={row} data-c={2} value={a.date} onChange={(e) => e.target.value && onChange({ date: e.target.value })} onKeyDown={(e) => vertical(e, row, 2, move, false)} />
       </td>
       <td data-label="Note">
         <input
           className="input"
-          data-nav={`${row}-3`}
+          data-r={row}
+          data-c={3}
           value={note ?? a.note ?? ''}
           placeholder="—"
           onChange={(e) => setNote(e.target.value)}
           onBlur={commitNote}
-          onKeyDown={(e) => nav(e, row, 3)}
+          onKeyDown={(e) => vertical(e, row, 3, move)}
         />
       </td>
       <td className="adv-ck" data-label="Checked">
@@ -256,74 +367,50 @@ function AdvRow({ a, n, row, staff, byEmp, nav, onChange, onDelete, onPay }: {
   );
 }
 
-/* ---------- the blank line at the bottom: type a new advance here ---------- */
-function NewRow({ month, n, staff, defaultDate, nav, lastRow, onAdd }: {
-  month: string; n: number; staff: Employee[]; defaultDate: () => string; nav: Nav; lastRow: number; onAdd: (a: Advance) => void;
+/* ---------- the blank line at the bottom: picking a name here starts a new line ---------- */
+function NewRow({ month, n, row, staff, defaultDate, move, onAdd }: {
+  month: string; n: number; row: number; staff: Employee[]; defaultDate: () => string; move: Move;
+  onAdd: (f: { employeeId: string; amount: number; date: string; note?: string }) => void;
 }) {
-  const [f, setF] = useState(() => ({ employeeId: '', amount: '', date: defaultDate(), note: '' }));
-  const nameRef = useRef<HTMLTableRowElement>(null);
-  // move the cursor straight away, so fast typing never lands in the wrong box
-  const focusCol = (col: number) => {
-    const el = nameRef.current?.querySelector<HTMLInputElement>(`[data-nav="new-${col}"]`);
-    el?.focus();
-    el?.select();
+  const [f, setF] = useState(() => ({ amount: '', date: defaultDate(), note: '' }));
+  const pick = (employeeId: string) => {
+    const date = f.date || defaultDate();
+    onAdd({ employeeId, amount: Number(f.amount) || 0, date, note: f.note.trim() || undefined });
+    setF({ amount: '', date, note: '' });
   };
-  const focusName = () => focusCol(0);
-  const add = () => {
-    const amount = Number(f.amount);
-    if (!f.employeeId) {
-      notify('Pick the name from the Staff list', 'error');
-      focusName();
+  // Enter on the blank row has nowhere further down to go; it only reminds about the name
+  const key = (col: number, arrows = true) => (ev: React.KeyboardEvent<HTMLElement>) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if ((col === 1 && f.amount) || (col === 3 && f.note.trim())) notify('Now pick the name for this line', 'error');
       return;
     }
-    if (!(amount > 0)) return notify('Type the advance amount', 'error');
-    if (!f.date) return notify('Enter the date', 'error');
-    onAdd({ id: uid(), employeeId: f.employeeId, date: f.date, amount, method: 'Cash', note: f.note.trim() || undefined });
-    setF({ employeeId: '', amount: '', date: f.date, note: '' });
-    focusName();
-  };
-  // ↑ from the blank line goes back into the sheet; Enter saves the line
-  const key = (col: number) => (ev: React.KeyboardEvent<HTMLElement>) => {
-    if (ev.key === 'Enter' && col > 0) {
+    if (arrows && ev.key === 'ArrowUp') {
       ev.preventDefault();
-      add();
-    } else if (ev.key === 'ArrowUp' && lastRow >= 0) nav(ev, lastRow + 1, col);
+      move(row - 1, col);
+    }
   };
-  const ready = !!f.employeeId && Number(f.amount) > 0;
   return (
-    <tr className="adv-new" ref={nameRef}>
+    <tr className="adv-new">
       <td className="adv-n" data-label="#">{n}</td>
       <td className="cell-primary" data-label="Name">
-        <StaffPicker
-          value={f.employeeId}
-          staff={staff}
-          nav="new-0"
-          placeholder="Type a name…"
-          autoFocus={n === 1}
-          onPick={(id) => {
-            setF((x) => ({ ...x, employeeId: id }));
-            focusCol(1);
-          }}
-          onKey={key(0)}
-        />
+        <NameSelect value="" staff={staff} row={row} placeholder="Pick a name…" onPick={pick} move={move} />
       </td>
       <td className="num" data-label="ADV (Rs)">
-        <input className="input num-in adv-amt" inputMode="decimal" data-nav="new-1" placeholder="ADV" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, '') })} onKeyDown={key(1)} />
+        <input className="input num-in adv-amt" inputMode="decimal" data-r="new" data-c={1} placeholder="ADV" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, '') })} onKeyDown={key(1)} />
       </td>
       <td data-label="Date">
-        <input className="input adv-date" type="date" data-nav="new-2" value={f.date} min={`${month}-01`} onChange={(e) => setF({ ...f, date: e.target.value })} onKeyDown={key(2)} />
+        <input className="input adv-date" type="date" data-r="new" data-c={2} value={f.date} min={`${month}-01`} onChange={(e) => setF({ ...f, date: e.target.value })} onKeyDown={key(2, false)} />
       </td>
       <td data-label="Note">
-        <input className="input" data-nav="new-3" placeholder="optional" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} onKeyDown={key(3)} />
+        <input className="input" data-r="new" data-c={3} placeholder="optional" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} onKeyDown={key(3)} />
       </td>
-      <td className="adv-ck" colSpan={2}>
-        <button type="button" className={`btn ${ready ? 'btn-primary' : ''} adv-add`} onClick={add}>Add ↵</button>
-      </td>
+      <td className="adv-ck" colSpan={2} />
     </tr>
   );
 }
 
-/* ---------- name picker: only people from the Staff list ---------- */
+/* ---------- NAME dropdown: only people from the Staff list ---------- */
 /** Names starting with the text first, then a word starting with it, then containing it */
 function findStaff(staff: Employee[], text: string) {
   const t = text.trim().toLowerCase();
@@ -334,22 +421,30 @@ function findStaff(staff: Employee[], text: string) {
   return [...starts, ...words, ...inside];
 }
 
-function StaffPicker({ value, staff, nav, placeholder, autoFocus, onPick, onKey, onOpen }: {
-  value: string; staff: Employee[]; nav: string; placeholder?: string; autoFocus?: boolean;
-  onPick: (id: string) => void; onKey: (ev: React.KeyboardEvent<HTMLElement>) => void; onOpen?: () => void;
+/**
+ * A dropdown that looks like the Production operator box but is driven by our own keys, so Enter
+ * never reopens it (a native <select> on Windows does). Closed: Enter / ↓ go down a row, ↑ goes up;
+ * click, Space, Alt+↓ or typing a letter opens it. Open: ↑ ↓ move, Enter picks and closes, Esc closes.
+ */
+function NameSelect({ value, staff, row, placeholder, onPick, move }: {
+  value: string; staff: Employee[]; row: number; placeholder?: string; onPick: (id: string) => void; move: Move;
 }) {
   const current = staff.find((e) => e.id === value);
-  const [text, setText] = useState<string | null>(null); // null = not typing, show the saved name
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const [hi, setHi] = useState(0);
-  const typing = text !== null;
+  const box = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const options = useMemo(() => findStaff(staff, query), [staff, query]);
+  const isNew = placeholder !== undefined;
+
   // the list floats over the page (the sheet scrolls sideways and would cut it off)
-  const box = useRef<HTMLInputElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
   useEffect(() => {
-    if (!typing) return;
+    if (!open) return;
     const place = () => {
       const r = box.current?.getBoundingClientRect();
-      if (r) setPos({ left: r.left, top: r.bottom + 2, width: Math.max(r.width, 200) });
+      if (r) setPos({ left: r.left, top: r.bottom + 2, width: Math.max(r.width, 210) });
     };
     place();
     window.addEventListener('scroll', place, true);
@@ -358,76 +453,111 @@ function StaffPicker({ value, staff, nav, placeholder, autoFocus, onPick, onKey,
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [typing]);
-  const matches = useMemo(() => findStaff(staff, text ?? ''), [text, staff]);
+  }, [open]);
+  useEffect(() => {
+    if (open) menu.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  }, [open, hi, pos]);
 
-  const live = useRef<string | null>(null); // what is typed right now (the blur timer reads it)
-  live.current = text;
-  const pick = (e: Employee) => {
-    live.current = null;
-    setText(null);
-    onPick(e.id);
+  const openList = (q = '') => {
+    setQuery(q);
+    const list = findStaff(staff, q);
+    setHi(q ? 0 : Math.max(0, list.findIndex((e) => e.id === value)));
+    setOpen(true);
   };
-  const finish = () => {
-    if (live.current === null) return;
-    const t = live.current.trim().toLowerCase();
-    const exact = staff.find((e) => e.name.toLowerCase() === t);
-    const found = findStaff(staff, t);
-    if (exact) pick(exact);
-    else if (t && found.length === 1) pick(found[0]);
-    else {
-      if (t) notify('Not in the Staff list — pick a name from the list (add new people in Staff list)', 'error');
-      setText(null);
+  const close = () => {
+    setOpen(false);
+    setQuery('');
+  };
+  const choose = (e: Employee | undefined) => {
+    close();
+    if (e) onPick(e.id);
+  };
+
+  const onKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>) => {
+    const letter = ev.key.length === 1 && ev.key !== ' ' && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+    if (open) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (options.length) setHi((h) => Math.min(options.length - 1, Math.max(0, h + (ev.key === 'ArrowDown' ? 1 : -1))));
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        choose(options[hi]);
+      } else if (ev.key === 'Escape' || ev.key === 'Tab') {
+        if (ev.key === 'Escape') ev.preventDefault();
+        close();
+      } else if (ev.key === 'Backspace') {
+        ev.preventDefault();
+        setQuery((s) => s.slice(0, -1));
+        setHi(0);
+      } else if (letter || (ev.key === ' ' && query)) {
+        ev.preventDefault();
+        setQuery((s) => s + ev.key);
+        setHi(0);
+      }
+      return;
+    }
+    if (ev.key === 'Enter' || (ev.key === 'ArrowDown' && !ev.altKey)) {
+      ev.preventDefault();
+      if (!isNew) move(row + 1, 0);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      move(row - 1, 0);
+    } else if (ev.key === ' ' || ev.key === 'F2' || (ev.key === 'ArrowDown' && ev.altKey)) {
+      ev.preventDefault();
+      openList();
+    } else if (letter) {
+      ev.preventDefault();
+      openList(ev.key);
     }
   };
+
   return (
     <div className="adv-pick">
-      <input
+      <div
         ref={box}
-        className={`input adv-name ${current ? '' : 'empty'}`}
-        data-nav={nav}
-        value={text ?? current?.name ?? ''}
-        placeholder={placeholder ?? 'Name'}
-        autoFocus={autoFocus}
-        autoComplete="off"
+        tabIndex={0}
         role="combobox"
-        aria-expanded={typing}
-        onFocus={(e) => e.target.select()}
-        onChange={(e) => {
-          setText(e.target.value);
-          setHi(0);
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={current ? `Name: ${current.name}` : 'Name'}
+        className={`input adv-sel ${current ? '' : 'empty'} ${open ? 'open' : ''}`}
+        data-r={isNew ? 'new' : row}
+        data-c={0}
+        onMouseDown={(ev) => {
+          if (ev.button !== 0) return;
+          ev.preventDefault(); // keep the focus here; open / close on the click
+          box.current?.focus();
+          if (open) close();
+          else openList();
         }}
-        onBlur={() => setTimeout(finish, 120)}
-        onKeyDown={(e) => {
-          if (typing && matches.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-            e.preventDefault();
-            setHi((h) => (h + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length);
-            return;
-          }
-          if (typing && (e.key === 'Enter' || e.key === 'Tab')) {
-            if (matches[hi]) {
-              if (e.key === 'Enter') e.preventDefault();
-              pick(matches[hi]);
-            }
-            return;
-          }
-          if (e.key === 'Escape') {
-            setText(null);
-            return;
-          }
-          onKey(e);
-        }}
-        onDoubleClick={onOpen}
-      />
-      {typing && pos && (
-        <div className="adv-menu" role="listbox" style={{ left: pos.left, top: pos.top, width: pos.width }}>
-          {matches.slice(0, 8).map((e, i) => (
-            <button key={e.id} type="button" role="option" aria-selected={i === hi} className={i === hi ? 'on' : ''} onMouseDown={(ev) => { ev.preventDefault(); pick(e); }}>
+        onKeyDown={onKeyDown}
+        onBlur={close}
+      >
+        <span>{current?.name ?? placeholder ?? '—'}</span>
+        <ChevronDown size={15} />
+      </div>
+      {open && pos && (
+        <div ref={menu} className="adv-menu" role="listbox" style={{ left: pos.left, top: pos.top, width: pos.width }}>
+          {query && <div className="adv-q">Search: <b>{query}</b></div>}
+          {options.map((e, i) => (
+            <button
+              key={e.id}
+              type="button"
+              tabIndex={-1}
+              role="option"
+              aria-selected={i === hi}
+              className={`${i === hi ? 'on' : ''} ${e.id === value ? 'cur' : ''}`}
+              onMouseDown={(ev) => {
+                ev.preventDefault();
+                choose(e);
+              }}
+              onMouseEnter={() => setHi(i)}
+            >
               {e.name}
               {e.role && <span className="muted small"> · {e.role}</span>}
             </button>
           ))}
-          {!matches.length && <div className="muted small adv-none">No one by that name in the Staff list</div>}
+          {!options.length && <div className="muted small adv-none">No one by that name in the Staff list</div>}
         </div>
       )}
     </div>
