@@ -8,6 +8,7 @@ import { demoMode, supabase, supabaseConfigured } from '../lib/supabase';
 import { buildSeed } from '../data/seed';
 import { hydrate, loadAll, startSync, stopSync } from '../store/cloud';
 import { emptyDB, useStore } from '../store/store';
+import { LiveRefresh } from './layout/LiveRefresh';
 
 type Phase = 'checking' | 'signedOut' | 'loading' | 'ready' | 'loadError';
 
@@ -75,6 +76,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <>
         <div className="demo-bar">Local demo mode — sample data only, nothing is saved. (Started with <code>npm run dev:demo</code>.)</div>
         {children}
+        <LiveRefresh />
       </>
     ) : null;
   if (!supabaseConfigured) {
@@ -101,7 +103,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </Splash>
     );
   if (phase === 'signedOut') return <LoginScreen />;
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      <LiveRefresh />
+    </>
+  );
 }
 
 /** Loading / message screen: wordmark, a running stitch and one line of status */

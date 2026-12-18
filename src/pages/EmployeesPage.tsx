@@ -14,7 +14,7 @@ import { downloadCSV } from '../lib/files';
 import { useLinkParams } from '../lib/useParams';
 import type { Advance, AttendanceStatus, Employee } from '../types';
 import { AdvanceForm, PayrollForm, PayrollView, payrollCSV } from '../components/payroll';
-import { payFor, rateText } from '../store/payroll';
+import { bonusRulesOf, bonusRulesText, payFor, rateText } from '../store/payroll';
 
 /** Laid out like the factory's Excel sheet: production per machine (dates 1–31), attendance, pay, staff. */
 type View = 'production' | 'attendance' | 'pay' | 'advances' | 'people';
@@ -129,7 +129,7 @@ function PeopleView({ month, q, onOpen }: { month: string; q: string; onOpen: (i
   const cols: Col<Employee>[] = [
     { label: 'Name', cell: (e) => <span className="strong nowrap">{e.name}{e.active ? '' : <span className="muted"> (left)</span>}</span> },
     { label: 'Work', cell: (e) => <span className="muted">{e.role}</span> },
-    { label: 'Pay rate', cell: (e) => (e.payType ? <span className="nowrap">{rateText(e.payType, e.payRate ?? 0)}</span> : <span className="text-danger small">not set — click to set</span>) },
+    { label: 'Pay rate', cell: (e) => (e.payType ? <span className="nowrap">{rateText(e.payType, e.payRate ?? 0)}{e.payType === 'STITCH' && <small className="muted staff-bonus">Bonus: {bonusRulesText(bonusRulesOf(e))}</small>}</span> : <span className="text-danger small">not set — click to set</span>) },
     { label: 'Usual machine', phoneHide: true, cell: (e) => (e.machineId ? `${machinesById.get(e.machineId)?.name}${e.shift ? ` · ${SHIFT_LABEL[e.shift]}` : ''}` : <span className="muted">—</span>) },
     { label: 'Stitches', num: true, cell: (e) => (t(e).stitches ? <span className="strong">{num(t(e).stitches)}</span> : <span className="muted">—</span>), total: (l) => num(l.reduce((s, e) => s + t(e).stitches, 0)) },
     { label: 'Present', num: true, cell: (e) => num(t(e).present + t(e).late) },

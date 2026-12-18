@@ -7,8 +7,8 @@
 // NAME is a dropdown of the Staff list: click it (or type a letter / Space) to open, ↑ ↓ to move,
 // Enter picks and closes. Enter on a closed NAME never reopens it; it moves to the next row's NAME.
 //
-// Names can be typed first and amounts later: a line with a name but no ADV yet is a draft kept on
-// this device (Rs 0 in Month pay). The moment its ADV is typed it is saved like any other line.
+// Names can be typed first and amounts later: a line with a name but no ADV yet is saved with
+// 0 (Rs 0 in Month pay, shown in yellow) and syncs to every device like any other line.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Download, Trash2 } from 'lucide-react';
@@ -20,13 +20,11 @@ import { downloadCSV } from '../lib/files';
 import type { Advance, Employee } from '../types';
 
 type Show = 'all' | 'open' | 'done';
-/** A line with a name but no amount yet (kept on this device until the ADV is typed) */
-export type AdvDraft = { id: string; employeeId: string; date: string; note?: string; checked?: boolean };
-type Line = { a: Advance; draft: boolean };
 type Move = (row: number, col: number) => boolean;
 
-const DRAFTS_KEY = 'emb-advance-drafts';
-const ORDER_KEY = 'emb-advance-order';
+/** Lines typed before names-first lines could be saved were kept in the browser: send them up once */
+const OLD_DRAFTS_KEY = 'emb-advance-drafts';
+const OLD_ORDER_KEY = 'emb-advance-order';
 
 /** Last day of a 'YYYY-MM' month */
 const monthEnd = (ym: string) => {
@@ -34,93 +32,61 @@ const monthEnd = (ym: string) => {
   return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 };
 
-/** A value kept in this browser (survives a reload); never sent anywhere */
-function useLocal<T>(key: string, init: T): [T, (f: (v: T) => T) => void] {
-  const [v, setV] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as T) : init;
-    } catch {
-      return init;
-    }
-  });
-  const set = (f: (v: T) => T) =>
-    setV((old) => {
-      const next = f(old);
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        /* storage full or blocked: keep it for this visit */
-      }
-      return next;
-    });
-  return [v, set];
-}
-
-/**
- * The sheet's line order: the order the lines were typed (as remembered on this device), then any
- * line not in that list (saved elsewhere, or before) in the order it was saved.
- */
-export function orderLines<T extends { id: string }>(saved: T[], drafts: T[], order: string[] = []): T[] {
-  const byId = new Map([...saved, ...drafts].map((x) => [x.id, x]));
-  const out: T[] = [];
-  const seen = new Set<string>();
-  for (const id of order) {
-    const x = byId.get(id);
-    if (x && !seen.has(id)) {
-      out.push(x);
-      seen.add(id);
-    }
-  }
-  for (const x of [...saved, ...drafts]) if (!seen.has(x.id)) {
-    out.push(x);
-    seen.add(x.id);
-  }
-  return out;
-}
+/** A line still waiting for its ADV amount */
+export const waitingForAdv = (a: Advance) => !(a.amount > 0);
 
 export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employee) => boolean; onPay: (employeeId: string) => void }) {
   const db = useStore();
   const table = useRef<HTMLTableElement>(null);
   const [show, setShow] = useState<Show>('all');
-  const [drafts, setDrafts] = useLocal<AdvDraft[]>(DRAFTS_KEY, []);
-  const [orders, setOrders] = useLocal<Record<string, string[]>>(ORDER_KEY, {});
   const byEmp = useMemo(() => new Map(db.employees.map((e) => [e.id, e])), [db.employees]);
   const staff = useMemo(() => db.employees.filter((e) => e.active).sort((a, b) => a.name.localeCompare(b.name)), [db.employees]);
 
-  const saved = useMemo(() => db.advances.filter((a) => a.date.slice(0, 7) === month), [db.advances, month]);
-  const savedIds = useMemo(() => new Set(db.advances.map((a) => a.id)), [db.advances]);
-  // a draft whose line got saved (here or on another device) is no longer a draft
-  const monthDrafts = drafts.filter((d) => d.date.slice(0, 7) === month && !savedIds.has(d.id));
-  const all: Line[] = orderLines(
-    saved.map((a) => ({ id: a.id, line: { a, draft: false } })),
-    monthDrafts.map((d) => ({ id: d.id, line: { a: { ...d, amount: 0, method: 'Cash' }, draft: true } })),
-    orders[month],
-  ).map((x) => x.line);
-  const rows = all.filter(({ a }) => {
+  // send up any name-first lines an older version kept only in this browser
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(OLD_DRAFTS_KEY);
+      localStorage.removeItem(OLD_ORDER_KEY);
+      if (!raw) return;
+      const old = JSON.parse(raw) as { id: string; employeeId: string; date: string; note?: string; checked?: boolean }[];
+      const st = useStore.getState();
+      const have = new Set(st.advances.map((a) => a.id));
+      const people = new Set(st.employees.map((e) => e.id));
+      for (const d of old) if (d?.id && people.has(d.employeeId) && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && !have.has(d.id)) db.save('advances', { id: d.id, employeeId: d.employeeId, date: d.date, amount: 0, method: 'Cash', note: d.note, checked: d.checked });
+      localStorage.removeItem(OLD_DRAFTS_KEY);
+    } catch {
+      /* nothing to bring over */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // the month's lines in the order they were typed
+  const all = useMemo(() => db.advances.filter((a) => a.date.slice(0, 7) === month), [db.advances, month]);
+  const rows = all.filter((a) => {
     const e = byEmp.get(a.employeeId);
     if (e && !q(e)) return false;
     return show === 'all' || (show === 'done') === !!a.checked;
   });
 
-  const total = (l: Line[]) => l.reduce((s, { a }) => s + a.amount, 0);
-  const done = all.filter((l) => l.a.checked);
-  const waiting = all.filter((l) => l.draft).length;
+  const total = (l: Advance[]) => l.reduce((s, a) => s + a.amount, 0);
+  const done = all.filter((a) => a.checked);
+  const waiting = all.filter(waitingForAdv).length;
   const people = useMemo(() => {
     const m = new Map<string, { n: number; sum: number }>();
-    for (const a of saved) {
+    for (const a of all) {
+      if (waitingForAdv(a)) continue;
       const p = m.get(a.employeeId) ?? { n: 0, sum: 0 };
       p.n += 1;
       p.sum += a.amount;
       m.set(a.employeeId, p);
     }
     return [...m.entries()].sort((x, y) => y[1].sum - x[1].sum);
-  }, [saved]);
+  }, [all]);
 
   const defaultDate = () => {
     const t = today();
     if (t.slice(0, 7) === month) return t;
-    return all.length ? all[all.length - 1].a.date : t < month ? `${month}-01` : monthEnd(month);
+    return all.length ? all[all.length - 1].date : t < month ? `${month}-01` : monthEnd(month);
   };
 
   /* ---- focus moves: every box has data-r (row, or the blank row) and data-c (column) ---- */
@@ -147,39 +113,24 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
     if (db.payroll.some((p) => p.employeeId === employeeId && p.month === date.slice(0, 7) && p.paid))
       notify(`${byEmp.get(employeeId)?.name ?? 'This person'} is already marked paid for ${fmtMonth(date.slice(0, 7))} — check Month pay`, 'error');
   };
-  const dropDraft = (id: string) => setDrafts((l) => l.filter((d) => d.id !== id));
-  const update = ({ a, draft }: Line, patch: Partial<Advance>) => {
+  const update = (a: Advance, patch: Partial<Advance>) => {
     const rec = { ...a, ...patch };
-    if (patch.date && patch.date.slice(0, 7) !== month) notify(`Moved to ${fmtMonth(patch.date.slice(0, 7))}`);
-    if (draft) {
-      if (rec.amount > 0) {
-        // the ADV is in: save the line for real (same id, so it keeps its place)
-        db.save('advances', { id: rec.id, employeeId: rec.employeeId, date: rec.date, amount: rec.amount, method: 'Cash', note: rec.note, checked: rec.checked });
-        dropDraft(rec.id);
-        warnPaid(rec.employeeId, rec.date);
-      } else {
-        setDrafts((l) => l.map((d) => (d.id === rec.id ? { id: d.id, employeeId: rec.employeeId, date: rec.date, note: rec.note, checked: rec.checked } : d)));
-      }
-      return;
-    }
     db.save('advances', rec);
-    if (patch.employeeId || patch.amount !== undefined || patch.date) warnPaid(rec.employeeId, rec.date);
+    if (patch.date && patch.date.slice(0, 7) !== month) notify(`Moved to ${fmtMonth(patch.date.slice(0, 7))}`);
+    if (rec.amount > 0 && (patch.employeeId || patch.amount !== undefined || patch.date)) warnPaid(rec.employeeId, rec.date);
   };
-  const del = async ({ a, draft }: Line) => {
-    if (draft) return dropDraft(a.id);
+  const del = async (a: Advance) => {
+    if (waitingForAdv(a)) return db.remove('advances', a.id); // only a name, no money yet
     if (await confirmAction(`Delete the advance of ${money(a.amount)} to ${byEmp.get(a.employeeId)?.name ?? '?'} (${fmtShort(a.date)})?`)) db.remove('advances', a.id);
   };
   const tickAll = (on: boolean) => {
-    for (const l of rows) if (!!l.a.checked !== on) update(l, { checked: on });
+    for (const a of rows) if (!!a.checked !== on) update(a, { checked: on });
   };
-  /** The blank row got a name: a new line (saved if it has an ADV, else a draft) */
+  /** The blank row got a name: a new line (ADV 0 until it is typed) */
   const addLine = (f: { employeeId: string; amount: number; date: string; note?: string }) => {
     const id = uid();
-    setOrders((o) => ({ ...o, [month]: [...all.map((l) => l.a.id), id] }));
-    if (f.amount > 0) {
-      db.save('advances', { id, employeeId: f.employeeId, date: f.date, amount: f.amount, method: 'Cash', note: f.note });
-      warnPaid(f.employeeId, f.date);
-    } else setDrafts((l) => [...l, { id, employeeId: f.employeeId, date: f.date, note: f.note }]);
+    db.save('advances', { id, employeeId: f.employeeId, date: f.date, amount: f.amount, method: 'Cash', note: f.note });
+    if (f.amount > 0) warnPaid(f.employeeId, f.date);
     if (f.date.slice(0, 7) !== month) notify(`Saved in ${fmtMonth(f.date.slice(0, 7))}`);
     if (show === 'done') setShow('all');
     pending.current = { id, col: 0 };
@@ -189,15 +140,15 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
     downloadCSV(
       `advances-${month}.csv`,
       ['#', 'Name', 'ADV (Rs)', 'Date', 'Note', 'Checked'],
-      rows.map(({ a, draft }, i) => [i + 1, byEmp.get(a.employeeId)?.name ?? '?', draft ? '' : a.amount, a.date, a.note ?? '', a.checked ? 'Yes' : '']),
+      rows.map((a, i) => [i + 1, byEmp.get(a.employeeId)?.name ?? '?', waitingForAdv(a) ? '' : a.amount, a.date, a.note ?? '', a.checked ? 'Yes' : '']),
     );
 
-  const allTicked = rows.length > 0 && rows.every((l) => l.a.checked);
+  const allTicked = rows.length > 0 && rows.every((a) => a.checked);
 
   return (
     <>
       <div className="adv-sum">
-        <div><span>Advances in {fmtMonth(month)}</span><strong>{money(total(all))}</strong><small>{num(saved.length)} {saved.length === 1 ? 'line' : 'lines'} · {num(people.length)} {people.length === 1 ? 'person' : 'people'}</small></div>
+        <div><span>Advances in {fmtMonth(month)}</span><strong>{money(total(all))}</strong><small>{num(all.length - waiting)} {all.length - waiting === 1 ? 'line' : 'lines'} · {num(people.length)} {people.length === 1 ? 'person' : 'people'}</small></div>
         <div><span>Checked</span><strong className="text-green">{money(total(done))}</strong><small>{num(done.length)} ticked</small></div>
         <div><span>Not checked</span><strong>{money(total(all) - total(done))}</strong><small>{waiting ? <span className="adv-wait">{num(waiting)} {waiting === 1 ? 'name' : 'names'} waiting for ADV</span> : `${num(all.length - done.length)} to check`}</small></div>
       </div>
@@ -235,8 +186,8 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
             </tr>
           </thead>
           <tbody>
-            {rows.map((l, i) => (
-              <AdvRow key={l.a.id} line={l} n={i + 1} row={i} staff={staff} byEmp={byEmp} move={move} onChange={(p) => update(l, p)} onDelete={() => del(l)} />
+            {rows.map((a, i) => (
+              <AdvRow key={a.id} a={a} n={i + 1} row={i} staff={staff} byEmp={byEmp} move={move} onChange={(p) => update(a, p)} onDelete={() => del(a)} />
             ))}
             <NewRow key={month} month={month} n={rows.length + 1} row={rows.length} staff={staff} defaultDate={defaultDate} move={move} onAdd={addLine} />
           </tbody>
@@ -254,7 +205,7 @@ export function AdvanceSheet({ month, q, onPay }: { month: string; q: (e: Employ
       </div>
       <p className="pf-note">
         Click a <b>Name</b> to open the Staff list, use ↑ ↓ and press <b>Enter</b> to pick. <b>Enter</b> always goes down to the next row in the same column — type all the names first and the ADV amounts later if you like.
-        A name without ADV is kept on this device and counts as Rs 0; it is saved as soon as its ADV is typed. Every line is taken off that person’s pay in <b>Month pay</b> (a minus carries into next month) and goes into the yearly Excel. Tick ✓ when a line is checked.
+        A name without ADV shows in yellow and counts as Rs 0 until its ADV is typed. Every line is taken off that person’s pay in <b>Month pay</b> (a minus carries into next month) and goes into the yearly Excel. Tick ✓ when a line is checked.
       </p>
 
       {people.length > 0 && (
@@ -284,22 +235,19 @@ const vertical = (ev: React.KeyboardEvent<HTMLElement>, row: number, col: number
 };
 
 /* ---------- one line, edited in place ---------- */
-function AdvRow({ line, n, row, staff, byEmp, move, onChange, onDelete }: {
-  line: Line; n: number; row: number; staff: Employee[]; byEmp: Map<string, Employee>; move: Move;
+function AdvRow({ a, n, row, staff, byEmp, move, onChange, onDelete }: {
+  a: Advance; n: number; row: number; staff: Employee[]; byEmp: Map<string, Employee>; move: Move;
   onChange: (p: Partial<Advance>) => void; onDelete: () => void;
 }) {
-  const { a, draft } = line;
+  const draft = waitingForAdv(a);
   const [amt, setAmt] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const commitAmt = () => {
     if (amt === null) return;
     const v = Number(amt);
     setAmt(null);
-    if (amt.trim() === '' || !(v > 0)) {
-      if (!draft) notify('A saved line needs an amount — use the bin to delete the line', 'error');
-      return;
-    }
-    if (v !== a.amount) onChange({ amount: v });
+    const next = amt.trim() === '' || !(v > 0) ? 0 : v;
+    if (next !== a.amount) onChange({ amount: next });
   };
   const commitNote = () => {
     if (note === null) return;
@@ -308,7 +256,7 @@ function AdvRow({ line, n, row, staff, byEmp, move, onChange, onDelete }: {
   };
   const emp = byEmp.get(a.employeeId);
   return (
-    <tr data-id={a.id} className={`${a.checked ? 'adv-done' : ''} ${draft ? 'adv-draft' : ''}`} title={draft ? 'Waiting for the ADV amount — kept on this device until it is typed' : undefined}>
+    <tr data-id={a.id} className={`${a.checked ? 'adv-done' : ''} ${draft ? 'adv-draft' : ''}`} title={draft ? 'Waiting for the ADV amount (Rs 0 until it is typed)' : undefined}>
       <td className="adv-n" data-label="#">{n}</td>
       <td className="cell-primary" data-label="Name">
         <NameSelect
@@ -325,7 +273,7 @@ function AdvRow({ line, n, row, staff, byEmp, move, onChange, onDelete }: {
           inputMode="decimal"
           data-r={row}
           data-c={1}
-          placeholder={draft ? 'ADV' : ''}
+          placeholder="ADV"
           value={amt ?? (a.amount ? String(a.amount) : '')}
           onChange={(e) => setAmt(e.target.value.replace(/[^\d.]/g, ''))}
           onFocus={(e) => e.target.select()}

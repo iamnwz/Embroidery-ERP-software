@@ -161,3 +161,42 @@ test('A shift with no operator counts for the machine but pays no stitch wages',
   assert.equal(payFor(db, db.employees[0], M).stitches, 450000);
   assert.equal(salaryCost(db, M), 1800 + 100);
 });
+
+test('Bonus rules: each shift earns only its highest rule; no rules = no bonus; not set = 4 lakh → 100', async () => {
+  const { readBonusRules } = await import('../src/components/staffForms.tsx');
+  const db = empty();
+  const tiered = person(db, 'tiered', 'STITCH', 300);
+  tiered.bonusRules = [{ min: 500_000, bonus: 150 }, { min: 300_000, bonus: 70 }, { min: 450_000, bonus: 100 }]; // any order
+  const none = person(db, 'none', 'STITCH', 300);
+  none.bonusRules = [];
+  person(db, 'usual', 'STITCH', 300);
+  // 299k (nothing), 300k (70), 449k (70), 450k (100), 520k (150 — not 70 + 100 + 150)
+  for (const id of ['tiered', 'none', 'usual']) shifts(db, id, [299, 300, 449, 450, 520]);
+  const t = payFor(db, tiered, M);
+  assert.equal(t.bonus, 70 + 70 + 100 + 150);
+  assert.equal(t.over4, 4);
+  assert.deepEqual(t.bonusTiers, [{ min: 300_000, bonus: 70, shifts: 2 }, { min: 450_000, bonus: 100, shifts: 1 }, { min: 500_000, bonus: 150, shifts: 1 }]);
+  assert.equal(payFor(db, none, M).bonus, 0);
+  const u = payFor(db, db.employees[2], M);
+  assert.equal(u.bonus, 300); // 449k, 450k and 520k reach 4 lakh → Rs 100 each, as before
+  // a typed bonus for the month still wins
+  entry(db, 'tiered', { bonus: 999 });
+  assert.equal(payFor(db, tiered, M).bonus, 999);
+  // the form's checks
+  assert.deepEqual(readBonusRules([{ min: 500000, bonus: 150 }, { min: '', bonus: '' }, { min: 400000, bonus: 80 }]), [{ min: 400000, bonus: 80 }, { min: 500000, bonus: 150 }]);
+  assert.match(readBonusRules([{ min: 400000, bonus: '' }]) as string, /bonus amount/);
+  assert.match(readBonusRules([{ min: 400000, bonus: 80 }, { min: 400000, bonus: 90 }]) as string, /twice/);
+  // helpers earn no stitch bonus whatever is stored
+  const h = person(db, 'helper', 'DAILY', 800);
+  h.bonusRules = [{ min: 1, bonus: 50 }];
+  shifts(db, 'helper', [500]);
+  assert.equal(payFor(db, h, M).bonus, 0);
+});
+
+test('Advances: a name-first line with ADV 0 counts as Rs 0 and is not counted as an advance', () => {
+  const db = empty();
+  const e = person(db, 'zero', 'FIXED', 20000);
+  advance(db, 'zero', [0, 1500, 0]);
+  const r = payFor(db, e, M);
+  assert.deepEqual([r.advances, r.advanceCount, r.net], [1500, 1, 18500]);
+});

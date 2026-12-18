@@ -361,7 +361,7 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
     const outs = h.moves.filter((m) => m.kind === 'OUT' && inMonth(m.date)).sort((a, b) => a.date.localeCompare(b.date));
     const adjs = h.moves.filter((m) => m.kind === 'ADJ' && inMonth(m.date)).sort((a, b) => a.date.localeCompare(b.date));
     const pay = payrollMonth(h, month).filter((r) => r.payType || r.advances || r.broughtForward);
-    const advances = (h.advances ?? []).filter((a) => inMonth(a.date)).sort((a, b) => a.date.localeCompare(b.date));
+    const advances = (h.advances ?? []).filter((a) => inMonth(a.date) && a.amount > 0).sort((a, b) => a.date.localeCompare(b.date));
     const receiptsM = h.receipts.filter((r) => inMonth(r.date)).sort((a, b) => a.date.localeCompare(b.date));
     const entriesM = h.entries.filter((e) => inMonth(e.date));
 
@@ -589,7 +589,7 @@ export async function buildYearWorkbook(db: DB, choice: ExportChoice): Promise<E
       rowStyle: (k) => (payRows[k].net < 0 ? { red: true } : undefined),
       empty: `No staff records in ${monthName}`,
     });
-    w.note('Operators: stitches ÷ 100,000 × rate (+ Rs 100 per shift of 4 lakh or more). Helpers: (present + paid off days) × daily rate. Net = Gross − Advances + earlier balance; a minus carries into the next month.');
+    w.note('Operators: stitches ÷ 100,000 × rate + a bonus per shift by the operator’s bonus rules (the highest rule a shift reaches; usual rule 4 lakh → Rs 100). Helpers: (present + paid off days) × daily rate. Net = Gross − Advances + earlier balance; a minus carries into the next month.');
     w.gap();
     w.table({
       title: 'Advances given',

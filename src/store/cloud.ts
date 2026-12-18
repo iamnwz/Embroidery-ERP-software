@@ -4,9 +4,14 @@
 // Writing: the store is watched; whenever a page saves something, only the records that
 // were added / changed / deleted are sent to Supabase. Quick edits are combined, saves happen
 // in order (parents before children), and failed saves are retried automatically.
+//
+// Staying fresh on every device: pull down on the phone, or come back to the app, and everything is
+// loaded again; while the app is open, changes made on another device arrive live (Supabase Realtime).
+// Edits on this device that are not saved yet always win over what comes in.
 
 import { create } from 'zustand';
 import type { DB } from '../types';
+import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { TABLES, fromRow, toRow, type Collection, type TableDef } from './dbSchema';
 import { useStore } from './store';
@@ -94,6 +99,8 @@ const CHUNK = 500;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let failures = 0;
+/** what is being sent right now (an older copy coming back from the database must not undo it) */
+let inflight = new Map<Collection, Set<string>>();
 
 function schedule(delay = 400) {
   useSaveStatus.setState({ state: useSaveStatus.getState().state === 'error' ? 'error' : 'saving', pending: pendingCount() });
@@ -134,6 +141,7 @@ export async function flush(): Promise<boolean> {
   upserts.clear();
   deletes.clear();
   settingsPending = null;
+  inflight = new Map([...[...up].map(([k, m]) => [k, new Set(m.keys())] as const), ...[...del].map(([k, d]) => [k, new Set([...d, ...(up.get(k)?.keys() ?? [])])] as const)]);
   for (const [k, m] of up) for (const id of m.keys()) bucket(known, k, () => new Set()).add(id);
   useSaveStatus.setState({ state: 'saving', pending: pendingCount() + [...up.values(), ...del.values()].reduce((s, x) => s + x.size, 0) });
   try {
@@ -158,6 +166,7 @@ export async function flush(): Promise<boolean> {
     }
     failures = 0;
     running = false;
+    inflight = new Map();
     if (pendingCount()) schedule(200);
     else useSaveStatus.setState({ state: 'saved', pending: 0, message: undefined });
     return !pendingCount();
@@ -168,6 +177,7 @@ export async function flush(): Promise<boolean> {
     if (st !== null && settingsPending === null) settingsPending = st;
     failures++;
     running = false;
+    inflight = new Map();
     const message = e instanceof Error ? e.message : (e as { message?: string })?.message ?? 'Could not save';
     console.error('Save to Supabase failed:', e);
     useSaveStatus.setState({ state: 'error', pending: pendingCount(), message });
@@ -189,10 +199,12 @@ export function hydrate(db: DB) {
   applyingRemote = true;
   useStore.setState({ ...db });
   applyingRemote = false;
+  useRefresh.setState({ last: Date.now() });
 }
 
 export function startSync() {
   stopSync();
+  startLive();
   unsubscribe = useStore.subscribe((next, prev) => {
     if (applyingRemote) return;
     diff(next, prev);
@@ -201,6 +213,7 @@ export function startSync() {
 }
 
 export function stopSync() {
+  stopLive();
   unsubscribe?.();
   unsubscribe = null;
   if (timer) clearTimeout(timer);
@@ -212,6 +225,103 @@ export function stopSync() {
 }
 
 export const hasUnsaved = () => pendingCount() > 0 || running;
+
+/* ---------- fresh data: pull to refresh, coming back to the app ---------- */
+export const useRefresh = create<{ busy: boolean; last: number }>(() => ({ busy: false, last: Date.now() }));
+
+const busyWith = (k: Collection, id: string) => !!(upserts.get(k)?.has(id) || deletes.get(k)?.has(id) || inflight.get(k)?.has(id));
+const same = (def: TableDef, a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify(toRow(def, a)) === JSON.stringify(toRow(def, b));
+
+/** Load everything again and show it, keeping edits of this device that are not saved yet.
+ *  Records that did not change keep their place, so nothing on screen jumps. */
+export async function refreshFromCloud(): Promise<boolean> {
+  if (!supabase || !unsubscribe || useRefresh.getState().busy) return false; // demo, signed out, or already loading
+  useRefresh.setState({ busy: true });
+  try {
+    await flush(); // send this device's edits first
+    const db = await loadAll();
+    if (running) return false; // a save started meanwhile; the next refresh will catch up
+    const cur = useStore.getState();
+    const patch: Record<string, unknown> = {};
+    for (const def of TABLES) {
+      const old = (cur[def.key] ?? []) as unknown as Record<string, unknown>[];
+      const byId = new Map(old.map((r) => [r.id as string, r]));
+      let list = ((db[def.key] ?? []) as unknown as Record<string, unknown>[]).map((r) => {
+        const o = byId.get(r.id as string);
+        return o && same(def, o, r) ? o : r;
+      });
+      // not saved yet here: keep it as it is on this device
+      const ups = upserts.get(def.key);
+      const dels = deletes.get(def.key);
+      if (ups?.size || dels?.size) {
+        list = list.filter((r) => !dels?.has(r.id as string)).map((r) => (ups?.get(r.id as string) as Record<string, unknown>) ?? r);
+        for (const [id, r] of ups ?? []) if (!list.some((x) => x.id === id)) list.push(r);
+      }
+      known.set(def.key, new Set(((db[def.key] ?? []) as { id: string }[]).map((r) => r.id)));
+      if (list.length !== old.length || list.some((r, i) => r !== old[i])) patch[def.key] = list;
+    }
+    if (settingsPending === null && (db.settings.factoryName !== cur.settings.factoryName || db.settings.isSample !== cur.settings.isSample)) patch.settings = db.settings;
+    if (Object.keys(patch).length) {
+      applyingRemote = true;
+      useStore.setState(patch as Partial<DB>);
+      applyingRemote = false;
+    }
+    return true;
+  } catch (e) {
+    console.error('Refresh from Supabase failed:', e);
+    return false;
+  } finally {
+    useRefresh.setState({ busy: false, last: Date.now() });
+  }
+}
+
+/* ---------- live updates from other devices (Supabase Realtime) ---------- */
+let channel: RealtimeChannel | null = null;
+let settingsTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onLive(p: RealtimePostgresChangesPayload<Record<string, unknown>>) {
+  if (p.table === 'settings') {
+    if (settingsTimer) clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => void refreshFromCloud(), 800);
+    return;
+  }
+  const def = TABLES.find((d) => d.table === p.table);
+  if (!def) return;
+  const row = (p.eventType === 'DELETE' ? p.old : p.new) as Record<string, unknown>;
+  const id = row?.id as string | undefined;
+  if (!id || busyWith(def.key, id)) return; // this device has its own newer version
+  const list = (useStore.getState()[def.key] ?? []) as unknown as Record<string, unknown>[];
+  const i = list.findIndex((r) => r.id === id);
+  let next: Record<string, unknown>[];
+  if (p.eventType === 'DELETE') {
+    if (i < 0) return;
+    next = list.filter((r) => r.id !== id);
+    known.get(def.key)?.delete(id);
+  } else {
+    const rec = fromRow<Record<string, unknown>>(def, row);
+    if (i >= 0 && same(def, list[i], rec)) return; // our own save coming back
+    next = i >= 0 ? list.map((r, k) => (k === i ? rec : r)) : [...list, rec];
+    bucket(known, def.key, () => new Set()).add(id);
+  }
+  applyingRemote = true;
+  useStore.setState({ [def.key]: next } as Partial<DB>);
+  applyingRemote = false;
+}
+
+function startLive() {
+  if (!supabase || channel) return;
+  channel = supabase
+    .channel('factory-db')
+    .on('postgres_changes', { event: '*', schema: 'public' }, onLive)
+    .subscribe((status) => {
+      // the link came back after a break (phone asleep, no signal): catch up on what was missed
+      if (status === 'SUBSCRIBED' && Date.now() - useRefresh.getState().last > 20_000) void refreshFromCloud();
+    });
+}
+function stopLive() {
+  if (channel && supabase) void supabase.removeChannel(channel);
+  channel = null;
+}
 
 // warn before closing the tab while something is still being saved
 if (typeof window !== 'undefined') {

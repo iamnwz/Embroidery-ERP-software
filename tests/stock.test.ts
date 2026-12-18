@@ -10,7 +10,7 @@ import { CATALOG_CATEGORIES, catalogItems } from '../src/data/catalog';
 import { statementData, statementHTML } from '../src/lib/statement';
 import { TABLES, fromRow, toRow } from '../src/store/dbSchema';
 import { flush, hydrate, startSync, stopSync } from '../src/store/cloud';
-import { ops } from './fakeSupabase';
+import { live, ops } from './fakeSupabase';
 import { partnerAccount, partnerKhata } from '../src/store/exchange';
 import type { DB, Move, Order } from '../src/types';
 
@@ -274,6 +274,35 @@ test('Save engine: one Stock IN = one database row; parents first; nothing sent 
   await flush();
   assert.deepEqual(ops.map((o) => `${o.op}:${o.table}:${o.rows![0].id}:${o.rows![0].qty}`), ['upsert:stock:in9:90']);
   stopSync();
+});
+
+test('Live updates from another device: shown here, never sent back, never over an unsaved edit here', async () => {
+  ops.length = 0;
+  hydrate(fixture());
+  startSync();
+  assert.ok(live, 'subscribed to live changes');
+  const row = (id: string, name: string) => ({ id, name, opening_balance: 0, pos: 99 });
+  // another device adds a company and renames it
+  live!({ eventType: 'INSERT', table: 'suppliers', new: row('far', 'FAR AWAY'), old: {} });
+  assert.equal(s().companies.find((c) => c.id === 'far')?.name, 'FAR AWAY');
+  live!({ eventType: 'UPDATE', table: 'suppliers', new: row('far', 'FAR AWAY 2'), old: { id: 'far' } });
+  assert.equal(s().companies.find((c) => c.id === 'far')?.name, 'FAR AWAY 2');
+  await flush();
+  assert.equal(ops.length, 0, 'what came from the database is not sent back');
+  // an edit here that is not saved yet wins over an older copy coming in
+  s().save('companies', { id: 'far', name: 'MINE', openingBalance: 0 });
+  live!({ eventType: 'UPDATE', table: 'suppliers', new: row('far', 'OLD COPY'), old: { id: 'far' } });
+  assert.equal(s().companies.find((c) => c.id === 'far')?.name, 'MINE');
+  await flush();
+  assert.deepEqual(ops.map((o) => `${o.op}:${o.table}:${o.rows![0].name}`), ['upsert:suppliers:MINE']);
+  // deleted on the other device
+  ops.length = 0;
+  live!({ eventType: 'DELETE', table: 'suppliers', new: {}, old: { id: 'far' } });
+  assert.equal(s().companies.some((c) => c.id === 'far'), false);
+  await flush();
+  assert.equal(ops.length, 0);
+  stopSync();
+  assert.equal(live, null, 'live updates stop with the sync');
 });
 
 /* ======================= Orders, production, customers ======================= */
@@ -659,17 +688,4 @@ test('Advances sheet: many lines per person add up in Month pay; editing, tickin
   const def = TABLES.find((t) => t.key === 'advances')!;
   assert.deepEqual(toRow(def, { id: 'x', employeeId: 'ali', date: '2026-11-03', amount: 100, checked: true }), { id: 'x', employee_id: 'ali', date: '2026-11-03', amount: 100, method: null, note: null, checked: true });
   assert.deepEqual(fromRow(def, { id: 'x', employee_id: 'ali', date: '2026-11-03', amount: '100', method: null, note: null, checked: null }), { id: 'x', employeeId: 'ali', date: '2026-11-03', amount: 100 });
-});
-
-test('Advances sheet: lines keep the order they were typed, drafts included; new or unknown lines go last', async () => {
-  const { orderLines } = await import('../src/components/advanceSheet.tsx');
-  const s = (id: string) => ({ id });
-  // no remembered order: saved lines in saved order, then drafts
-  assert.deepEqual(orderLines([s('a'), s('b')], [s('d1')]).map((x) => x.id), ['a', 'b', 'd1']);
-  // a draft typed between saved lines keeps its place, also after it is saved (same id)
-  const order = ['a', 'd1', 'b', 'd2'];
-  assert.deepEqual(orderLines([s('a'), s('b')], [s('d1'), s('d2')], order).map((x) => x.id), ['a', 'd1', 'b', 'd2']);
-  assert.deepEqual(orderLines([s('a'), s('b'), s('d1')], [s('d2')], order).map((x) => x.id), ['a', 'd1', 'b', 'd2']);
-  // deleted lines drop out; a line saved on another device comes last
-  assert.deepEqual(orderLines([s('a'), s('x')], [s('d2')], order).map((x) => x.id), ['a', 'd2', 'x']);
 });

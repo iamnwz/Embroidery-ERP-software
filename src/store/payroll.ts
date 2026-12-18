@@ -1,19 +1,43 @@
 // Monthly pay, worked out the same way as the factory's salary sheet:
 //   Operators (STITCH)  stitches ÷ 100,000 × rate per lakh + bonus + extra bonus (E-B)
-//                       bonus = Rs 100 for every shift of 4 lakh (400,000) stitches or more, unless typed
+//                       bonus = per shift, by the operator's own bonus rules (each shift earns the bonus
+//                       of the highest rule it reaches; no rules set = 4 lakh → Rs 100), unless typed
 //   Helpers   (DAILY)   (present + paid off days) × rate per day + bonus + bonus-2
 //   Fixed     (FIXED)   monthly salary + bonus + extra
 //   Net payable = gross − advances of the month − anything still owed from an earlier month
 //   (when advances were more than the salary, the minus carries into the next month).
 // Advances are linked to the person, not typed by name, so two people with similar names never mix.
 
-import type { DB, Employee, PayType, PayrollEntry } from '../types';
+import type { BonusRule, DB, Employee, PayType, PayrollEntry } from '../types';
 
 export const PAY_TYPE_LABEL: Record<PayType, string> = { STITCH: 'Per stitch (operator)', DAILY: 'Per day (helper / cropping)', FIXED: 'Fixed monthly salary' };
 export const RATE_UNIT: Record<PayType, string> = { STITCH: 'per lakh stitches', DAILY: 'per day', FIXED: 'per month' };
 export const LAKH = 100_000;
-/** Daily stitch milestones tracked like the sheet: 4 = 4 lakh or more (bonus), then 4+ / 4.5 / 5 */
+/** Daily stitch milestones tracked like the sheet: 4 lakh or more, then 4+ / 4.5 / 5 */
 export const STITCH_BONUS = { from: 400_000, perShift: 100 };
+/** Operators with no rules of their own (everyone before rules could be set) */
+export const DEFAULT_BONUS_RULES: BonusRule[] = [{ min: STITCH_BONUS.from, bonus: STITCH_BONUS.perShift }];
+
+/** The operator's bonus rules, lowest first (only operators earn a stitch bonus) */
+export function bonusRulesOf(e: Pick<Employee, 'payType' | 'bonusRules'>): BonusRule[] {
+  if (e.payType !== 'STITCH') return [];
+  return (e.bonusRules ?? DEFAULT_BONUS_RULES)
+    .filter((r) => Number.isFinite(r?.min) && Number.isFinite(r?.bonus) && r.min > 0 && r.bonus > 0)
+    .sort((a, b) => a.min - b.min);
+}
+
+/** The one rule a shift earns: the highest `min` it reaches (never two rules for one shift) */
+export function shiftBonus(rules: BonusRule[], stitches: number): BonusRule | undefined {
+  let hit: BonusRule | undefined;
+  for (const r of rules) if (stitches >= r.min) hit = r;
+  return hit;
+}
+
+/** "4 lakh → Rs 100 · 5 lakh → Rs 150" */
+export const lakhText = (n: number) => `${Number((n / LAKH).toFixed(2))} lakh`;
+export function bonusRulesText(rules: BonusRule[]) {
+  return rules.length ? rules.map((r) => `${lakhText(r.min)} → Rs ${r.bonus.toLocaleString('en-US')}`).join(' · ') : 'No stitch bonus';
+}
 
 export const payrollId = (month: string, employeeId: string) => `pay-${month}-${employeeId}`;
 
@@ -33,7 +57,9 @@ export interface PayRow {
   // stitches
   stitches: number;
   shifts: number;
-  over4: number; // shifts of 4 lakh or more (bonus count)
+  over4: number; // shifts that earned a stitch bonus
+  /** the bonus rules reached this month: how many shifts earned each one (highest rule per shift) */
+  bonusTiers: { min: number; bonus: number; shifts: number }[];
   band4: number; // more than 4 lakh, under 4.5 lakh
   band45: number; // 4.5 lakh to under 5 lakh
   band5: number; // 5 lakh or more
@@ -113,23 +139,30 @@ function monthOnly(db: PayDB, e: Employee, month: string, broughtForward: number
     else if (a.status === 'OFF') row.off++;
     else row.leave++;
   }
+  const rules = bonusRulesOf(e);
+  const tiers = new Map<BonusRule, number>();
   for (const s of db.stitches) {
     if (s.employeeId !== e.id || !inMonth(s.date)) continue;
     row.stitches += s.stitches;
     row.shifts++;
-    if (s.stitches >= STITCH_BONUS.from) row.over4++;
+    const hit = shiftBonus(rules, s.stitches);
+    if (hit) {
+      row.over4++;
+      tiers.set(hit, (tiers.get(hit) ?? 0) + 1);
+    }
     if (s.stitches >= 500_000) row.band5++;
     else if (s.stitches >= 450_000) row.band45++;
     else if (s.stitches > STITCH_BONUS.from) row.band4++; // exactly 4 lakh earns the bonus but is not "4+", as in the sheet
   }
-  const adv = (db.advances ?? []).filter((a) => a.employeeId === e.id && inMonth(a.date));
+  const adv = (db.advances ?? []).filter((a) => a.employeeId === e.id && inMonth(a.date) && a.amount > 0); // a name waiting for its ADV counts as 0
   const advances = adv.reduce((s, a) => s + a.amount, 0);
 
   const payType = e.payType;
   const rate = entry?.rate ?? e.payRate ?? 0;
   const paidDays = row.present + row.off;
   const base = payType === 'STITCH' ? r0((row.stitches / LAKH) * rate) : payType === 'DAILY' ? r0(paidDays * rate) : payType === 'FIXED' ? r0(rate) : 0;
-  const autoBonus = payType === 'STITCH' ? row.over4 * STITCH_BONUS.perShift : 0;
+  const bonusTiers = rules.filter((r) => tiers.has(r)).map((r) => ({ min: r.min, bonus: r.bonus, shifts: tiers.get(r)! }));
+  const autoBonus = payType === 'STITCH' ? bonusTiers.reduce((s, t) => s + t.shifts * t.bonus, 0) : 0;
   const bonus = entry?.bonus ?? autoBonus;
   const extra = entry?.extra ?? 0;
   const gross = payType ? base + bonus + extra : 0;
@@ -140,6 +173,7 @@ function monthOnly(db: PayDB, e: Employee, month: string, broughtForward: number
     payType,
     entry,
     ...row,
+    bonusTiers,
     paidDays,
     rate,
     base,

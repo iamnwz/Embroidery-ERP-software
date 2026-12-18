@@ -12,6 +12,15 @@ const table = (name: string) => ({
     },
   }),
 });
-export const supabase = { from: table } as any;
+/** live updates: tests push database changes through `live` as if another device made them */
+export let live: ((p: { eventType: 'INSERT' | 'UPDATE' | 'DELETE'; table: string; new: Record<string, unknown>; old: Record<string, unknown> }) => void) | null = null;
+const channel = () => {
+  const ch = {
+    on: (_t: string, _f: unknown, cb: typeof live) => ((live = cb), ch),
+    subscribe: () => ch,
+  };
+  return ch;
+};
+export const supabase = { from: table, channel, removeChannel: async () => ((live = null), 'ok') } as any;
 export const supabaseConfigured = true;
 export const demoMode = false;

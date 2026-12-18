@@ -49,7 +49,7 @@ export const TABLES: TableDef[] = [
   {
     key: 'employees',
     table: 'employees',
-    cols: ['name', 'designation', 'phone', 'machine_id', 'shift', 'join_date', 'active', 'notes', 'pay_type', 'pay_rate'],
+    cols: ['name', 'designation', 'phone', 'machine_id', 'shift', 'join_date', 'active', 'notes', 'pay_type', 'pay_rate', 'bonus_rules'],
     nums: ['pay_rate'],
     alias: { designation: 'role' },
   },

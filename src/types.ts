@@ -159,7 +159,7 @@ export interface Receipt {
 export type Shift = 'DAY' | 'NIGHT';
 
 /** How a person is paid:
- *   STITCH  operators — stitches ÷ 100,000 × rate per lakh (+ bonus for every shift of 4 lakh or more)
+ *   STITCH  operators — stitches ÷ 100,000 × rate per lakh (+ a bonus per shift, by the operator's bonus rules)
  *   DAILY   helpers / croppers — (present + paid off days) × rate per day
  *   FIXED   fixed monthly salary */
 export type PayType = 'STITCH' | 'DAILY' | 'FIXED';
@@ -176,6 +176,15 @@ export interface Employee {
   notes?: string;
   payType?: PayType;
   payRate?: number; // Rs per lakh stitches / per day / per month (the usual rate; each month keeps its own)
+  /** Operators: stitch bonus per shift. Each shift earns the bonus of the highest rule it reaches.
+   *  Not set = the usual rule (4 lakh → Rs 100); an empty list = no stitch bonus. */
+  bonusRules?: BonusRule[];
+}
+
+/** A shift of at least `min` stitches earns `bonus` rupees (only the highest rule reached counts) */
+export interface BonusRule {
+  min: number;
+  bonus: number;
 }
 
 /** Stitches made on one machine in one shift on one day (one row of the PRODUCTION sheet).
@@ -222,7 +231,7 @@ export interface PayrollEntry {
   month: string; // YYYY-MM
   employeeId: ID;
   rate?: number; // rate used this month (empty = the employee's usual rate)
-  bonus?: number; // operators: empty = automatic (Rs 100 per shift of 4 lakh or more)
+  bonus?: number; // operators: empty = automatic (the operator's bonus rules, per shift)
   extra?: number; // extra bonus (E-B / Bonus-2)
   paid: boolean;
   paidDate?: string;

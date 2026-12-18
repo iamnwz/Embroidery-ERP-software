@@ -8,8 +8,8 @@ import { notify } from './ui/toast';
 import { useStore } from '../store/store';
 import { ATTENDANCE_LABEL, SHIFTS, SHIFT_LABEL, attendanceId, stitchId } from '../store/selectors';
 import { addDays, fmtDate, num, today, uid } from '../lib/format';
-import type { Advance, AttendanceStatus, Employee, PayType, Shift } from '../types';
-import { PAY_TYPE_LABEL, RATE_UNIT } from '../store/payroll';
+import type { Advance, AttendanceStatus, BonusRule, Employee, PayType, Shift } from '../types';
+import { DEFAULT_BONUS_RULES, PAY_TYPE_LABEL, RATE_UNIT, bonusRulesText, lakhText, shiftBonus } from '../store/payroll';
 import { MARK, MarkLegend, keyMark, nextMark } from './attendance';
 
 /** Select value for a shift that ran without an operator */
@@ -22,6 +22,58 @@ export const toThousands = (v: number) => v / 1000;
 export const MAX_THOUSANDS = 5000; // 5 million in one shift can only be a typing mistake
 
 /* ======================= Employee ======================= */
+type RuleRow = { key: string; min: number | ''; bonus: number | '' };
+const ruleRows = (rules: BonusRule[]): RuleRow[] => rules.map((r) => ({ key: uid(), min: r.min, bonus: r.bonus }));
+const sameRules = (a: BonusRule[], b: BonusRule[]) => a.length === b.length && a.every((r, i) => r.min === b[i].min && r.bonus === b[i].bonus);
+
+/** Check the typed rules: both boxes filled, numbers above 0, no stitch level twice. Returns rules lowest first, or an error. */
+export function readBonusRules(rows: { min: number | ''; bonus: number | '' }[]): BonusRule[] | string {
+  const out: BonusRule[] = [];
+  for (const r of rows) {
+    if (r.min === '' && r.bonus === '') continue;
+    if (r.min === '' || !(r.min > 0)) return 'Bonus rules: enter the minimum stitches per shift for every rule';
+    if (r.bonus === '' || !(r.bonus > 0)) return 'Bonus rules: enter the bonus amount (Rs) for every rule';
+    if (out.some((x) => x.min === r.min)) return `Bonus rules: ${num(r.min)} stitches is there twice`;
+    out.push({ min: Math.round(r.min), bonus: r.bonus });
+  }
+  return out.sort((a, b) => a.min - b.min);
+}
+
+/** Operator's stitch bonus: one line per rule, each shift earns the highest rule it reaches */
+function BonusRulesEditor({ rows, onChange }: { rows: RuleRow[]; onChange: (rows: RuleRow[]) => void }) {
+  const set = (key: string, patch: Partial<RuleRow>) => onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const checked = readBonusRules(rows);
+  const example = typeof checked === 'string' || !checked.length ? null : checked[checked.length - 1];
+  return (
+    <div className="field wide bonus-rules">
+      <span className="field-label">Stitch bonus per shift</span>
+      {rows.length > 0 && (
+        <div className="br-head" aria-hidden><span>Min stitches per shift</span><span>Bonus (Rs)</span><span /></div>
+      )}
+      {rows.map((r, i) => (
+        <div className="br-row" key={r.key}>
+          <span className="br-min">
+            <input className="input" type="number" inputMode="numeric" min={0} step="any" aria-label={`Rule ${i + 1}: minimum stitches per shift`} placeholder="e.g. 400000" value={r.min} onChange={(e) => set(r.key, { min: e.target.value === '' ? '' : Number(e.target.value) })} />
+            {r.min !== '' && r.min > 0 && <small className="muted">{lakhText(r.min)}</small>}
+          </span>
+          <input className="input" type="number" inputMode="decimal" min={0} step="any" aria-label={`Rule ${i + 1}: bonus amount in rupees`} placeholder="e.g. 100" value={r.bonus} onChange={(e) => set(r.key, { bonus: e.target.value === '' ? '' : Number(e.target.value) })} />
+          <button type="button" className="icon-btn" onClick={() => onChange(rows.filter((x) => x.key !== r.key))} aria-label={`Remove rule ${i + 1}`} title="Remove this rule"><X size={15} /></button>
+        </div>
+      ))}
+      <div className="br-foot">
+        <button type="button" className="btn btn-ghost" onClick={() => onChange([...rows, { key: uid(), min: '', bonus: '' }])}><Plus size={15} /> Add rule</button>
+        <span className="field-hint">
+          {typeof checked === 'string'
+            ? checked
+            : !checked.length
+              ? 'No rules = no stitch bonus for this person.'
+              : <>{bonusRulesText(checked)}. Each shift gets only its highest rule{example && checked.length > 1 ? <> — e.g. a shift of {num(example.min + 20_000)} earns Rs {num(shiftBonus(checked, example.min + 20_000)!.bonus)}</> : null}.</>}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClose: () => void }) {
   const db = useStore();
   const [f, setF] = useState({
@@ -36,10 +88,19 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
     payType: (employee?.payType ?? '') as PayType | '',
     payRate: (employee?.payRate ?? '') as number | '',
   });
+  // operators start with the usual rule (4 lakh → Rs 100) until it is changed here
+  const [rules, setRules] = useState<RuleRow[]>(() => ruleRows(employee?.bonusRules ?? DEFAULT_BONUS_RULES));
   const save = () => {
     if (!f.name.trim()) return notify('Please enter the name', 'error');
     if (db.employees.some((e) => e.id !== employee?.id && same(e.name, f.name))) return notify('Someone with this name already exists. Add something to tell them apart, e.g. AHMED (OFFICE).', 'error');
     if (f.payType && (f.payRate === '' || f.payRate < 0)) return notify('Enter the pay rate', 'error');
+    let bonusRules: BonusRule[] | undefined;
+    if (f.payType === 'STITCH') {
+      const read = readBonusRules(rules);
+      if (typeof read === 'string') return notify(read, 'error');
+      // someone still on the usual rule keeps "not set", so nothing changes for them
+      bonusRules = !employee?.bonusRules && sameRules(read, DEFAULT_BONUS_RULES) ? undefined : read;
+    }
     db.save('employees', {
       id: employee?.id ?? uid(),
       name: f.name.trim(),
@@ -52,6 +113,7 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
       notes: f.notes.trim() || undefined,
       payType: f.payType || undefined,
       payRate: f.payType && f.payRate !== '' ? f.payRate : undefined,
+      bonusRules,
     });
     notify(employee ? 'Employee saved' : 'Employee added');
     onClose();
@@ -86,6 +148,7 @@ export function EmployeeForm({ employee, onClose }: { employee?: Employee; onClo
         <Field label={f.payType ? `Rate (Rs ${RATE_UNIT[f.payType]})` : 'Rate'} hint={f.payType === 'STITCH' ? 'e.g. 300 = Rs 300 for every 1,00,000 stitches' : undefined}>
           <NumInput value={f.payRate} onChange={(v) => setF({ ...f, payRate: v })} />
         </Field>
+        {f.payType === 'STITCH' && <BonusRulesEditor rows={rules} onChange={setRules} />}
         <Field label="Usual machine">
           <Select value={f.machineId} onChange={(v) => setF({ ...f, machineId: v })} placeholder="— none —" options={db.machines.filter((m) => m.active || m.id === f.machineId).map((m) => ({ value: m.id, label: m.name }))} />
         </Field>
@@ -169,7 +232,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
   const [marks, setMarks] = useState<Record<string, AttendanceStatus | undefined>>(() => Object.fromEntries(dayMarks.map((a) => [a.employeeId, a.status])));
   const [advs, setAdvs] = useState<AdvDraft[]>(() =>
     db.advances
-      .filter((a) => a.date === date)
+      .filter((a) => a.date === date && a.amount > 0) // a name still waiting for its ADV stays on the Advances sheet
       .map((a) => ({ key: a.id, saved: a, employeeId: a.employeeId, amount: a.amount, note: a.note ?? '' })),
   );
   const setAdv = (key: string, patch: Partial<AdvDraft>) => {
@@ -233,7 +296,7 @@ function DaySheet({ date, onDate, onDirty, onClose }: { date: string; onDate: (d
     }
     const month = date.slice(0, 7);
     let paidMonth = false;
-    for (const a of db.advances.filter((x) => x.date === date && !advKeep.some((d) => d.saved?.id === x.id))) db.remove('advances', a.id);
+    for (const a of db.advances.filter((x) => x.date === date && x.amount > 0 && !advKeep.some((d) => d.saved?.id === x.id))) db.remove('advances', a.id);
     for (const a of advKeep) {
       const amount = a.amount as number;
       const note = a.note.trim() || undefined;

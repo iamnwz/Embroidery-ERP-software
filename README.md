@@ -85,8 +85,11 @@ The app works on a phone held upright:
 - Tables become cards: the item or name is on top, and each column shows as a small label with its value.
 - Forms and popups fill the screen, with Save and Cancel always at the bottom.
 - Fields use 16px text, so the phone does not zoom in while you type.
+- **Pull down** at the top of any page to load the latest data from the database. There is no need to close and reopen the app.
 
 On a computer the layout is unchanged.
+
+**Staying in step across devices:** changes made on one device (say the laptop) appear on the others within a moment while the app is open (Supabase Realtime). Coming back to the app, by switching tabs, unlocking the phone or getting the internet back, also loads everything fresh. Edits on this device that are not saved yet are never overwritten by what comes in.
 
 ## Staff & pay
 
@@ -98,15 +101,16 @@ The Staff page is laid out like the factory's Excel sheet. It has five tabs:
 4. **Advances**: the month's advance register, line by line like the Excel sheet: **#**, **Name**, **ADV**, date, note and a ✓ tick box. Lines stay in the order they were typed.
    - **Name** is a dropdown of the Staff list, like the operator box in Production. Click it (or type a letter, or press Space) to open it, use ↑ ↓ to move and press **Enter** to pick; the list closes. Picking a name on the blank bottom row starts a new line.
    - **Enter always goes down one row in the same column**, never sideways: Name → next Name, ADV → next ADV, Note → next Note. Enter on a closed Name box never reopens it.
-   - You can type a whole column of names first and the ADV amounts later. A name without ADV is a draft kept on this device (shown in yellow, counted as Rs 0 in Month pay); it is saved like any other line as soon as its ADV is typed. A saved line always has an amount; use the bin to remove one.
+   - You can type a whole column of names first and the ADV amounts later. A name without ADV is saved straight away with ADV 0, so it shows on the laptop and the phone alike. It is marked in yellow ("waiting for ADV") and counts as Rs 0 in Month pay until the amount is typed. Use the bin to remove a line.
    - The same person can have many lines. The tick (checked / settled) is only a mark; it never changes the pay. At the top are the month's total, checked and not checked. Below the sheet is the total per person; click it to open that person's month pay. Every saved line comes off that person's pay in Month pay, and is listed in the yearly Excel (part 5, "Advances given", with the tick).
 5. **Staff list**: add people and set how they are paid. Click a name to see their month, edit details, give an advance or open their month pay.
+   - **Stitch bonus per shift** (operators only, in Add person / Edit details): one line per rule, *Min stitches per shift* and *Bonus (Rs)*, any numbers you like (e.g. 3,00,000 → 70, 4,50,000 → 100, 5,00,000 → 150). **+ Add rule** adds a tier and ✕ removes one. Each shift earns only the highest rule it reaches, so a 5.2 lakh shift gets 150 rather than 70 + 100 + 150. Take every rule away and the person gets no stitch bonus. Operators who were never edited keep the usual rule, 4 lakh → Rs 100. The Staff list shows each operator's rules under the rate.
 
 **Enter one day** (top right) puts every machine, attendance and any advances given that day on one screen.
 
-The pay rules are unchanged:
+The pay rules:
 
-- Stitch pay plus Rs 100 for every shift of 4 lakh or more.
+- Stitch pay plus the operator's own stitch bonus for every shift (usual rule: Rs 100 for a shift of 4 lakh or more). Month pay shows the working, e.g. *6 shifts ≥ 4 lakh × 100 + 2 shifts ≥ 5 lakh × 150*. A bonus typed for one month in Month pay still replaces the automatic one.
 - Paid off days count as days worked; absent days are not paid.
 - Advances come off the same month's pay, and a minus carries into the next month.
 

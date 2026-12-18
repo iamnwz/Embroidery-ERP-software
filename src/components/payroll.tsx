@@ -5,7 +5,7 @@ import { AlertTriangle, Check } from 'lucide-react';
 import { Field, FormButtons, Modal, NumInput, Select, Sheet, confirmAction, type Col } from './ui';
 import { notify } from './ui/toast';
 import { useStore } from '../store/store';
-import { LAKH, PAY_TYPE_LABEL, RATE_UNIT, STITCH_BONUS, payFor, payrollId, payrollMonth, unpaidBefore, type PayRow } from '../store/payroll';
+import { LAKH, PAY_TYPE_LABEL, RATE_UNIT, bonusRulesOf, bonusRulesText, lakhText, payFor, payrollId, payrollMonth, unpaidBefore, type PayRow } from '../store/payroll';
 import { PAYMENT_METHODS } from '../config';
 import { currentMonth, fmtDate, fmtMonth, fmtShort, money, num, today, uid } from '../lib/format';
 import { downloadCSV } from '../lib/files';
@@ -60,6 +60,9 @@ const netCell = (r: PayRow) => <span className={`strong ${r.net < 0 ? 'text-dang
 const sum = (l: PayRow[], f: (r: PayRow) => number) => num(l.reduce((s, r) => s + f(r), 0));
 
 /** The pay sheet of one month, in three blocks like the salary sheet */
+/** "6 shifts ≥ 4 lakh × 100 + 2 shifts ≥ 5 lakh × 150" */
+const tierText = (r: PayRow) => r.bonusTiers.map((t) => `${t.shifts} ${t.shifts === 1 ? 'shift' : 'shifts'} ≥ ${lakhText(t.min)} × ${num(t.bonus)}`).join(' + ');
+
 export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employee) => boolean; onOpen: (employeeId: string) => void }) {
   const db = useStore();
   const [full, setFull] = useState(false);
@@ -80,7 +83,7 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
     name,
     { label: 'Present', num: true, cell: (r) => num(r.present) },
     { label: 'Stitches', num: true, cell: (r) => num(r.stitches), total: (l) => sum(l, (r) => r.stitches) },
-    { label: '4L+ shifts', num: true, cell: (r) => <span title={`4+ ${r.band4} · 4.5 ${r.band45} · 5 ${r.band5} (shifts over 4 lakh / 4.5–5 lakh / 5 lakh+)`}>{r.over4}<span className="muted small"> ({r.band4}·{r.band45}·{r.band5})</span></span> },
+    { label: 'Bonus shifts', num: true, cell: (r) => <span title={`${tierText(r) || 'No bonus shifts'} · by stitches: 4+ ${r.band4} · 4.5 ${r.band45} · 5 ${r.band5}`}>{r.over4}<span className="muted small"> ({r.band4}·{r.band45}·{r.band5})</span></span> },
     { label: 'Rate / lakh', num: true, cell: (r) => num(r.rate) },
     { label: 'Stitch pay', num: true, cell: (r) => num(r.base), total: (l) => sum(l, (r) => r.base) },
     { label: 'Bonus', num: true, cell: (r) => amt(r.bonus), total: (l) => sum(l, (r) => r.bonus) },
@@ -119,12 +122,12 @@ export function PayrollView({ month, q, onOpen }: { month: string; q: (e: Employ
     { label: 'To pay', num: true, cell: netCell, total: (l) => <b>{sum(l, (r) => r.net)}</b> },
     { label: 'Paid', cell: (r) => <PaidBox r={r} month={month} /> },
   ];
-  const opSimple = simple({ label: 'Stitches', num: true, cell: (r) => <span title={r.over4 ? `${r.over4} shifts of 4 lakh or more` : undefined}>{num(r.stitches)}</span>, total: (l) => sum(l, (r) => r.stitches) }, 'Rate / lakh');
+  const opSimple = simple({ label: 'Stitches', num: true, cell: (r) => <span title={r.over4 ? `Bonus: ${tierText(r)}` : undefined}>{num(r.stitches)}</span>, total: (l) => sum(l, (r) => r.stitches) }, 'Rate / lakh');
   const daySimple = simple({ label: 'Days paid', num: true, cell: (r) => <span title={`${r.present} present + ${r.off} off (paid)${r.leave ? `, ${r.leave} absent (not paid)` : ''}`}>{r.paidDays}{r.leave ? <span className="text-danger small"> ({r.leave} absent)</span> : null}</span> }, 'Rate / day');
   const fixedSimple = simple({ label: 'Days present', num: true, cell: (r) => (r.present ? r.present : dash) }, 'Salary');
 
   const groups: [string, string, PayRow[], Col<PayRow>[]][] = [
-    ['Operators', 'paid by stitches: stitches ÷ 1,00,000 × rate + Rs 100 for every shift of 4 lakh or more', by('STITCH'), full ? opCols : opSimple],
+    ['Operators', 'paid by stitches: stitches ÷ 1,00,000 × rate + a bonus per shift by each operator’s bonus rules (set in Staff list)', by('STITCH'), full ? opCols : opSimple],
     ['Helpers & cropping', 'paid by the day: (present + paid off days) × rate', by('DAILY'), full ? dayCols : daySimple],
     ['Fixed salary', 'same salary every month', by('FIXED'), full ? fixedCols : fixedSimple],
   ];
@@ -200,7 +203,7 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
   const extra = f.extra === '' ? 0 : f.extra;
   const gross = base + bonus + extra;
   const net = gross - r.advances + r.broughtForward;
-  const advances = db.advances.filter((a) => a.employeeId === emp.id && a.date.slice(0, 7) === month).sort((a, b) => a.date.localeCompare(b.date));
+  const advances = db.advances.filter((a) => a.employeeId === emp.id && a.date.slice(0, 7) === month && a.amount > 0).sort((a, b) => a.date.localeCompare(b.date));
 
   const save = () => {
     if (!t) return notify('Choose how this person is paid first (Edit employee).', 'error');
@@ -224,7 +227,7 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
       ? [
           ['Stitches', `${num(r.stitches)} in ${r.shifts} shifts`],
           ['Stitch pay', `${num(r.stitches / LAKH, 2)} lakh × ${num(rate)} = ${num(base)}`],
-          ['Bonus', f.bonus === '' ? `${r.over4} shifts of 4 lakh+ × ${STITCH_BONUS.perShift} = ${num(bonus)}` : `${num(bonus)} (typed)`],
+          ['Bonus', f.bonus === '' ? (r.bonusTiers.length ? `${tierText(r)} = ${num(bonus)}` : '0 — no shift reached a bonus rule') : `${num(bonus)} (typed)`, `Rules: ${bonusRulesText(bonusRulesOf(emp))}`],
         ]
       : t === 'DAILY'
         ? [
@@ -242,8 +245,8 @@ export function PayrollForm({ employeeId, month, onClose, onAdvance }: { employe
         <>
           <p className="muted small" style={{ marginTop: 0 }}>{PAY_TYPE_LABEL[t]}</p>
           <div className="pay-working">
-            {working.map(([k, v]) => (
-              <div key={k}><span>{k}</span><b>{v}</b></div>
+            {working.map(([k, v, note]) => (
+              <div key={k}><span>{k}{note && <small className="pw-note">{note}</small>}</span><b>{v}</b></div>
             ))}
             {extra > 0 && <div><span>{t === 'DAILY' ? 'Bonus-2' : 'Extra bonus'}</span><b>{num(extra)}</b></div>}
             <div className="pw-sum"><span>Gross salary</span><b>{money(gross)}</b></div>
